@@ -6,7 +6,7 @@ import {deskHandshake} from '../../lib/session.mjs';
 async function fixture(options = {}) {
     let now = 10, calls = 0, initialized = false;
     const tuple = {account: 'a', office: 'o', desk: 'd'};
-    const security = {thumbprint: async () => 'desk', nonce: async () => 'nonce',
+    const security = {thumbprint: async ({publicJwk}) => publicJwk.x === 'public' ? 'desk' : publicJwk.x === 'foreign' ? 'foreign' : 'gate', nonce: async () => 'nonce',
         verifySignature: async ({compact}) => {await options.beforeVerify?.(compact); if (compact === 'forged') throw Error('Bad signature'); return {message: compact, signerKey: 'gate', messageHash: 'hash'};},
         compactHash: async ({compact}) => {await options.beforeHash?.(compact); return 'hash';}, signLogical: async ({message}) => message,
         deriveAuthorization: async () => ({authorization: 'authorization', approvalHash: 'approval'}),
@@ -26,7 +26,7 @@ async function fixture(options = {}) {
         }}]}], initialGrants: ['call'], ...options});
     initialized = true;
     const request = {kind: 'invocation.request', session: 'session', seq: '0', operation: 'call', invocation: 'invocation-id', arguments: {text: 'hello'}};
-    const ready = async () => {await desk.hello({kind: 'session.hello'}, {}); await desk.approve(); await desk.confirm({kind: 'session.confirm'});
+    const ready = async () => {await desk.hello({kind: 'session.hello'}, {kty: 'OKP', crv: 'Ed25519', x: 'gate-public'}); await desk.approve(); await desk.confirm({kind: 'session.confirm'});
         await desk.approveMount(); await desk.acceptance(); await desk.publication();};
     return {desk, request, ready, calls: () => calls, expire: () => {now = 100;}};
 }
@@ -169,4 +169,54 @@ test('Session invalidation during result hashing cannot return stale signed evid
     await f.ready();
     await assert.rejects(f.desk.invocation(f.request), /rejected/);
     assert.equal(f.desk.executionCount, 1); assert.equal(f.desk.evidence, null);
+});
+
+
+test('existing relationship uses its pins and approval, fresh sequence zero, no Acceptance or new approval', async () => {
+    const first = await fixture(); await first.ready();
+    const relationship = first.desk.relationship();
+    const f = await fixture({relationship});
+    relationship.grants.length = 0; // injected facts have detached ownership
+    assert.equal(f.desk.mode, 'existing');
+    await f.desk.hello({kind: 'session.hello'}, {x: 'foreign'});
+    await assert.rejects(f.desk.approveMount()); await assert.rejects(f.desk.acceptance());
+    await f.desk.approve(); await f.desk.confirm({kind: 'session.confirm'});
+    assert.equal(f.desk.phase, 'existing-verified');
+    await assert.rejects(f.desk.invocation(f.request));
+    const publication = await f.desk.publication();
+    assert.equal(publication.seq, '0'); assert.equal(publication.authorization, 'authorization');
+    assert.equal((await f.desk.invocation(f.request)).outcome, 'execution-success');
+    await assert.rejects(f.desk.invocation(f.request), /Replay/);
+    await assert.rejects(f.desk.confirm({kind: 'session.confirm'}));
+    assert.deepEqual(f.desk.relationship().approval, first.desk.relationship().approval);
+});
+
+test('retained relationship rejects unsupported, misbound, expanded or inconsistent authority', async () => {
+    const first = await fixture(); await first.ready();
+    for (const mutate of [r => {r.formatVersion = 2;}, r => {r.extra = true;},
+        r => {r.approval.account = 'other';}, r => {r.approval.desk = 'other';},
+        r => {r.approval.deskKey = 'foreign';}, r => {r.gateJwk.x = 'foreign';},
+        r => {r.approval.authorization = 'foreign';}, r => {r.approval.approvalHash = 'foreign';},
+        r => {r.grants.push('extra');}, r => {r.snapshot.contentHash = 'foreign';},
+        r => {r.snapshot.revision = '1';}, r => {r.reconnectable = false;}]) {
+        const relationship = first.desk.relationship(); mutate(relationship);
+        await assert.rejects(fixture({relationship}), /relationship|Grant/);
+    }
+});
+
+test('revocation durably disables browser reconnect before success; in-flight handshake cannot complete', async () => {
+    const f = await fixture(); await f.ready();
+    const relationship = f.desk.relationship();
+    let disabled = false;
+    const release = Promise.withResolvers();
+    const restored = await fixture({relationship, onRevoke: async () => {await release.promise; disabled = true;}});
+    await restored.desk.hello({kind: 'session.hello'}, {});
+    await restored.desk.approve(); await restored.desk.confirm({kind: 'session.confirm'});
+    await restored.desk.publication();
+    const revoking = restored.desk.revokeOperation('call');
+    await assert.rejects(restored.desk.invocation(restored.request)); assert.equal(disabled, false);
+    release.resolve(); await revoking; assert.equal(disabled, true);
+    const interrupted = await fixture({relationship});
+    await interrupted.desk.hello({kind: 'session.hello'}, {}); await interrupted.desk.approve();
+    interrupted.desk.invalidate(); await assert.rejects(interrupted.desk.confirm({kind: 'session.confirm'}));
 });

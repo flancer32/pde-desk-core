@@ -1,4 +1,6 @@
-export function deskHandshake({ security, checkHandshakeContext, limits, tuple, sample, applicable, maxAgeMs, rules, bounds, identity, adapters, initialGrants }: {
+export function deskHandshake({ security, checkHandshakeContext, limits, tuple, sample, applicable, maxAgeMs, rules, bounds, identity, adapters, initialGrants, relationship, onRevoke }: {
+    relationship?: any;
+    onRevoke?: (() => Promise<void>) | null;
     security: any;
     checkHandshakeContext: any;
     limits: any;
@@ -16,9 +18,11 @@ export function deskHandshake({ security, checkHandshakeContext, limits, tuple, 
     thumbprint: any;
     privateExtractable: any;
     readonly phase: string;
+    readonly mode: string;
+    relationship(): any;
     readonly executionCount: number;
     readonly evidence: any;
-    revokeOperation(code: string): void;
+    revokeOperation(code: string): Promise<void>;
     invocation(compact: any): Promise<any>;
     invalidate(): void;
     hello(compact: any, selectedGateJwk: any): Promise<Readonly<{
@@ -32,3 +36,5 @@ export function deskHandshake({ security, checkHandshakeContext, limits, tuple, 
     publication(): Promise<any>;
     confirm(compact: any): Promise<any>;
 }>>;
+
+export function validateRelationship(options: any): Promise<any>;

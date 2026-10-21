@@ -15,3 +15,19 @@ The canonical [package architecture](https://github.com/flancer32/pde-skill/blob
 Supply `adapters` and an explicit `initialGrants` Code array to `deskHandshake`; an empty array grants nothing. Executors return the approved Desk API result union. Exceptions/rejections or contradictory results become secret-filtered Desk `unknown-outcome` evidence, never confirmed nonexecution. Wire remains authoritative for complete result/JSON validation; an unencodable result fails explicitly rather than being signed as valid. `executionCount` counts executor invocations, including adapter refusals and failures.
 
 Initialization validates every captured Operation Definition, including ungranted entries, through the injected Wire Snapshot validator before returning a Desk. Invalid configuration reports the Operation Code. Session applicability is rechecked after asynchronous result hashing before returning signed evidence.
+
+
+Phase II.4.3 adds optional detached established `relationship` facts and
+`validateRelationship()` using injected Wire thumbprint, Authorization and Snapshot
+validation. `existing` verifies retained pins/account/Desk/priorAuthorization,
+creates a fresh Challenge/Confirm Session and fresh sequence/replay state, then
+publishes the unchanged revision-0 Snapshot at Desk sequence 0. It performs no
+new key approval, Mount approval, authorization nonce or Trust Acceptance.
+`relationship()` exports only approved relationship facts after publication;
+no Session/transcript/replay state is exported. Core never accesses IndexedDB.
+Browser composition supplies awaited `onRevoke`: current execution authority
+is removed immediately and the Session invalidated, then reconnect is durably
+disabled before success. Grant changes cannot reconnect in this revision-0-only
+profile. Without a persistence callback the historical Node fixture remains
+volatile. A local record does not prove Gate acceptance; remote continuity must
+still succeed. No `continue`, retries, Gate persistence or multi-tab ownership.
