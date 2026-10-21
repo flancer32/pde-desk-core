@@ -220,3 +220,31 @@ test('revocation durably disables browser reconnect before success; in-flight ha
     await interrupted.desk.hello({kind: 'session.hello'}, {}); await interrupted.desk.approve();
     interrupted.desk.invalidate(); await assert.rejects(interrupted.desk.confirm({kind: 'session.confirm'}));
 });
+
+test('repeated revocation waits for the same durable reduction and cannot acknowledge its failure', async () => {
+    for (const fails of [false, true]) {
+        const entered = Promise.withResolvers(), release = Promise.withResolvers();
+        let commits = 0;
+        const f = await fixture({onRevoke: async () => {
+            commits++; entered.resolve(); await release.promise;
+            if (fails) throw Error('Durable reduction failed');
+        }});
+        await f.ready();
+        const first = f.desk.revokeOperation('call');
+        const firstOutcome = first.then(() => 'success', () => 'failed');
+        await entered.promise;
+        let secondSettled = false;
+        const secondOutcome = f.desk.revokeOperation('call').then(
+            () => {secondSettled = true; return 'success';},
+            () => {secondSettled = true; return 'failed';});
+        await Promise.resolve(); await Promise.resolve();
+        try {
+            assert.equal(secondSettled, false, 'No repeated call may acknowledge an uncommitted reduction');
+        } finally {release.resolve();}
+        assert.deepEqual(await Promise.all([firstOutcome, secondOutcome]), fails ? ['failed', 'failed'] : ['success', 'success']);
+        assert.equal(commits, 1);
+        await assert.rejects(f.desk.invocation(f.request));
+        if (fails) await assert.rejects(f.desk.revokeOperation('call'), /Durable reduction failed/);
+        else await f.desk.revokeOperation('call');
+    }
+});
