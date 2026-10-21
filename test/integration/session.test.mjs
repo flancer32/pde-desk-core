@@ -2,23 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deskHandshake} from '../../lib/session.mjs';
 // Controlled cryptographic collaborator rejects forged inputs; genuine Wire signatures are tested by the App group.
-async function fixture() {
+/** @param {any} [options] */
+async function fixture(options = {}) {
     let now = 10, calls = 0;
     const tuple = {account: 'a', office: 'o', desk: 'd'};
     const security = {thumbprint: async () => 'desk', nonce: async () => 'nonce',
         verifySignature: async ({compact}) => {if (compact === 'forged') throw Error('Bad signature'); return {message: compact, signerKey: 'gate', messageHash: 'hash'};},
         compactHash: async () => 'hash', signLogical: async ({message}) => message,
         deriveAuthorization: async () => ({authorization: 'authorization', approvalHash: 'approval'}),
-        deriveSession: async () => ({session: 'session', readings: {}}), snapshotDigest: async () => ({contentHash: 'content'})};
+        deriveSession: async () => ({session: 'session', readings: {}}), snapshotDigest: async () => {await options.beforeDigest?.(); return {contentHash: 'content'};}};
     const rules = {allocateSequence: ({state}) => ({sequence: String(state.next), state: {next: state.next + 1n}}),
         advanceReplay: ({state, sequence}) => {if (BigInt(sequence) <= state.top) throw Error('Replay'); return {top: BigInt(sequence), bitmap: 1n};},
-        checkSessionContext: ({record}) => {if (record.message.session !== 'session') throw Error('Wrong session');},
+        checkSessionContext: ({record}) => {if (record.message.session !== 'session') throw Error('Wrong session'); if (record.message.route === 'foreign') throw Error('Wrong route');},
         deskTime: ({sample}) => ({withinBudget: sample.ms < 100})};
     const desk = await deskHandshake({security, rules, limits: {}, tuple, sample: () => ({ms: now, epoch: 'desk', continuous: true}),
         checkHandshakeContext: ({record, pending}) => {assert.equal(record.message.kind, pending.phase === 'hello' ? 'session.hello' : 'session.confirm');},
         identity: {key: {extractable: false}, publicJwk: {x: 'public'}},
-        resource: {definition: {format: 'example', document: {}}, execute(input) {assert.deepEqual(Object.keys(input), ['text']); calls++; return input;}}});
-    const request = {kind: 'invocation.request', session: 'session', seq: '0', operation: 'call', arguments: {text: 'hello'}};
+        adapters: [{operations: [{code: 'call', definition: {format: 'urn:example:definition', document: {}}, execute(input, context) {
+            assert.deepEqual(Object.keys(context), ['invocationId']);
+            if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.text !== 'string' || Object.keys(input).length !== 1)
+                return {outcome: 'not-executed', evidence: {origin: 'desk', effects: 'none', reason: 'Invalid text'}};
+            calls++; return {outcome: 'execution-success', data: input, evidence: {origin: 'desk', effects: 'none', reason: 'Returned text'}};
+        }}]}], initialGrants: ['call'], ...options});
+    const request = {kind: 'invocation.request', session: 'session', seq: '0', operation: 'call', invocation: 'invocation-id', arguments: {text: 'hello'}};
     const ready = async () => {await desk.hello({kind: 'session.hello'}, {}); await desk.approve(); await desk.confirm({kind: 'session.confirm'});
         await desk.approveMount(); await desk.acceptance(); await desk.publication();};
     return {desk, request, ready, calls: () => calls, expire: () => {now = 100;}};
@@ -33,7 +39,7 @@ test('no approval/Grant cannot dispatch; signed lifecycle permits one harmless e
 test('revoked Grant, expired budget and invalid arguments refuse without execution and consume valid replay', async () => {
     for (const fault of ['grant', 'time', 'arguments']) {
         const f = await fixture(); await f.ready();
-        if (fault === 'grant') f.desk.revokeCall(); if (fault === 'time') f.expire();
+        if (fault === 'grant') f.desk.revokeOperation('call'); if (fault === 'time') f.expire();
         const request = {...f.request, arguments: fault === 'arguments' ? {extra: true} : f.request.arguments};
         assert.equal((await f.desk.invocation(request)).outcome, 'not-executed'); assert.equal(f.calls(), 0);
         await assert.rejects(f.desk.invocation(f.request), /Replay/);
@@ -43,6 +49,85 @@ test('forged signature, wrong session and invalidation reject before dispatch', 
     const f = await fixture(); await f.ready();
     await assert.rejects(f.desk.invocation('forged'), /signature/);
     await assert.rejects(f.desk.invocation({...f.request, session: 'foreign'}), /session/);
+    await assert.rejects(f.desk.invocation({...f.request, route: 'foreign'}), /route/);
     assert.equal((await f.desk.invocation(f.request)).outcome, 'execution-success');
     f.desk.invalidate(); await assert.rejects(f.desk.invocation({...f.request, seq: '1'})); assert.equal(f.calls(), 1);
+});
+
+const definition = {format: 'urn:example:definition', document: {input: 'any'}};
+const success = data => ({outcome: 'execution-success', data, evidence: {origin: 'desk', effects: 'none', reason: 'Read value'}});
+/** @param {string} code @param {Function} [execute] */
+const operation = (code, execute = success) => ({code, definition, execute});
+test('static catalog composes multiple operations/adapters and publishes only sorted approved definitions', async () => {
+    const f = await fixture({adapters: [{operations: [operation('zeta'), {...operation('alpha'), timeoutMs: 0}]},
+        {operations: [operation('other')]}], initialGrants: ['zeta', 'alpha']});
+    await f.desk.hello({kind: 'session.hello'}, {}); await f.desk.approve(); await f.desk.confirm({kind: 'session.confirm'});
+    const approval = await f.desk.approveMount(); assert.deepEqual(approval.initialGrants, ['alpha', 'zeta']);
+    await f.desk.acceptance(); const publication = await f.desk.publication();
+    assert.equal(publication.revision, '0');
+    assert.deepEqual(publication.snapshot.operations, [{code: 'alpha', definition, timeoutMs: 0}, {code: 'zeta', definition}]);
+    for (const [index, code] of ['alpha', 'zeta', 'other', 'missing'].entries()) {
+        const result = await f.desk.invocation({...f.request, seq: String(index), operation: code, arguments: ['unaltered', null]});
+        assert.equal(result.outcome, index < 2 ? 'execution-success' : 'not-executed');
+        if (index < 2) assert.deepEqual(result.data, ['unaltered', null]);
+    }
+    assert.equal(f.desk.executionCount, 2);
+});
+test('empty grants export an empty authorized surface and never dispatch', async () => {
+    const f = await fixture({initialGrants: []});
+    await f.desk.hello({kind: 'session.hello'}, {}); await f.desk.approve(); await f.desk.confirm({kind: 'session.confirm'});
+    await f.desk.approveMount(); await f.desk.acceptance();
+    assert.deepEqual((await f.desk.publication()).snapshot.operations, []);
+    assert.equal((await f.desk.invocation(f.request)).outcome, 'not-executed'); assert.equal(f.calls(), 0);
+});
+test('invalid and duplicate adapter configuration fails before initialization', async () => {
+    for (const adapters of [null, {}, [null], [{}], [{operations: [null]}],
+        ...['Upper', '', 'a'.repeat(33), 'two.words'].map(code => [{operations: [operation(code)]}]),
+        [{operations: [operation('a'), operation('a')]}], [{operations: [operation('a')]}, {operations: [operation('a')]}],
+        [{operations: [{...operation('a'), execute: null}]}], [{operations: [{...operation('a'), definition: {}}]}],
+        [{operations: [{...operation('a'), timeoutMs: -1}]}]]) {
+        await assert.rejects(fixture({adapters, initialGrants: []}), /adapter|Operation/i);
+    }
+    for (const initialGrants of [undefined, ['missing'], ['call', 'call'], ['Upper']])
+        await assert.rejects(fixture({initialGrants}), /Grants/);
+});
+test('preserves all explicit outcomes, data and evidence, with invocation-only context and untouched arguments', async () => {
+    for (const outcome of ['execution-success', 'execution-error', 'not-executed', 'unknown-outcome']) {
+        const expected = {outcome, data: {detail: ['resource', 1]}, evidence: {origin: outcome === 'execution-error' ? 'resource' : 'desk',
+            effects: outcome === 'not-executed' ? 'none' : 'possible', reason: 'Resource-specific meaning'}};
+        for (const args of [null, true, 42, 'text', ['a'], {nested: [1]}]) {
+            const f = await fixture({adapters: [{operations: [operation('call', (input, context) => {
+                assert.equal(input, args); assert.deepEqual(context, {invocationId: 'invocation-id'}); return expected;
+            })]}]});
+            await f.ready(); const result = await f.desk.invocation({...f.request, arguments: args});
+            assert.equal(result.outcome, outcome); assert.deepEqual(result.data, expected.data); assert.deepEqual(result.evidence, expected.evidence);
+        }
+    }
+});
+test('throws, rejections and contradictory results preserve uncertainty without leaking exception text', async () => {
+    for (const execute of [() => {throw Error('SECRET');}, async () => {throw Error('SECRET');}, () => null,
+        () => ({outcome: 'execution-success', evidence: {origin: 'desk', effects: 'none', reason: 'Missing data'}}),
+        () => ({outcome: 'unknown-outcome', evidence: {origin: 'desk', effects: 'none', reason: 'Contradiction'}}),
+        () => ({outcome: 'not-executed', evidence: {origin: 'desk', effects: 'possible', reason: 'Contradiction'}})]) {
+        const f = await fixture({adapters: [{operations: [operation('call', execute)]}]}); await f.ready();
+        const result = await f.desk.invocation(f.request);
+        assert.equal(result.outcome, 'unknown-outcome'); assert.equal(result.evidence.effects, 'unknown');
+        assert.doesNotMatch(JSON.stringify(result), /SECRET/); assert.equal(f.desk.executionCount, 1);
+        await assert.rejects(f.desk.invocation(f.request), /Replay/);
+    }
+});
+test('harmless Promise executor is supported and reserves replay before awaiting', async () => {
+    let finish = value => {};
+    const f = await fixture({adapters: [{operations: [operation('call', () => new Promise(resolve => {finish = resolve;}))]}]});
+    await f.ready(); const pending = f.desk.invocation(f.request);
+    await assert.rejects(f.desk.invocation(f.request), /Replay/);
+    f.desk.revokeOperation('call'); finish(success('harmless computed value'));
+    assert.equal((await pending).data, 'harmless computed value');
+    assert.equal((await f.desk.invocation({...f.request, seq: '1'})).outcome, 'not-executed');
+    assert.equal(f.desk.executionCount, 1);
+});
+
+test('revocation during initial Snapshot digest prevents stale publication', async () => {
+    const f = await fixture({beforeDigest: () => f.desk.revokeOperation('call')});
+    await assert.rejects(f.ready(), /rejected/); assert.equal(f.calls(), 0);
 });

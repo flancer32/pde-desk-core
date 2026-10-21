@@ -1,4 +1,4 @@
-export function deskHandshake({ security, checkHandshakeContext, limits, tuple, sample, applicable, maxAgeMs, rules, bounds, identity, resource }: {
+export function deskHandshake({ security, checkHandshakeContext, limits, tuple, sample, applicable, maxAgeMs, rules, bounds, identity, adapters, initialGrants }: {
     security: any;
     checkHandshakeContext: any;
     limits: any;
@@ -9,7 +9,8 @@ export function deskHandshake({ security, checkHandshakeContext, limits, tuple, 
     rules: any;
     bounds?: any;
     identity: any;
-    resource: any;
+    adapters: readonly import('@flancer32/pde-desk-api').ResourceAdapter[];
+    initialGrants: readonly string[];
 }): Promise<Readonly<{
     publicJwk: any;
     thumbprint: any;
@@ -17,7 +18,7 @@ export function deskHandshake({ security, checkHandshakeContext, limits, tuple, 
     readonly phase: string;
     readonly executionCount: number;
     readonly evidence: any;
-    revokeCall(): void;
+    revokeOperation(code: string): void;
     invocation(compact: any): Promise<any>;
     invalidate(): void;
     hello(compact: any, selectedGateJwk: any): Promise<Readonly<{

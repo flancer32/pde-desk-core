@@ -6,3 +6,9 @@
 
 - Private package identity, initialization smoke checks and package-local cognitive context.
 - No PDE functionality or publication.
+
+## Phase II.3.3 — Generic Operation Catalog and dispatch
+
+- Consume the approved Desk API, validate static adapter composition and explicit initial Grants.
+- Publish the authorized Catalog projection and dispatch by Code with current Grants, Admission and replay checks.
+- Preserve explicit outcomes; executor failures conservatively report unknown effects.

@@ -45,9 +45,9 @@
     "check:boundaries": "node scripts/check-boundaries.mjs"
   },
   "devDependencies": {
+    "@teqfw/di": "2.11.0",
     "@types/node": "24.19.2",
-    "typescript": "5.9.3",
-    "@teqfw/di": "2.11.0"
+    "typescript": "5.9.3"
   },
   "teqfw": {
     "fw": {
@@ -61,5 +61,8 @@
         ]
       }
     }
+  },
+  "dependencies": {
+    "@flancer32/pde-desk-api": "git+https://github.com/flancer32/pde-desk-api.git#8bfaca5ee93cc56fba5745d65414faad0a29f357"
   }
 }
