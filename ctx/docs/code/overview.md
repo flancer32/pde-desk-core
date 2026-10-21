@@ -8,3 +8,5 @@ lib/session.mjs owns ./session and its private static Code-to-executor Map. Iden
 src/PackageInfo.mjs, where present, remains identity-only and follows the canonical TeqFW type map. lib/ and web/ are ordinary ESM boundaries with their own exported contracts and behavior tests; they are not fictitious DI components. Keep dependencies injected in Core, select implementations in App.
 
 See [test layout](testing.md).
+
+Initialization reuses injected Security.snapshotDigest on each captured Operation to validate complete Definitions and I-JSON before returning a Desk, including ungranted entries. Catalog and Grant configuration is detached before the first await. Result delivery rechecks live Session/applicability after compactHash.

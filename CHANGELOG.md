@@ -12,3 +12,8 @@
 - Consume the approved Desk API, validate static adapter composition and explicit initial Grants.
 - Publish the authorized Catalog projection and dispatch by Code with current Grants, Admission and replay checks.
 - Preserve explicit outcomes; executor failures conservatively report unknown effects.
+
+## Phase II.3.4 — Integration stabilization
+
+- Reject malformed Definitions during initialization using existing injected Wire validation.
+- Revalidate Session applicability after result hashing; cover configuration mutation and verification-boundary authority changes.

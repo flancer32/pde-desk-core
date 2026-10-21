@@ -4,13 +4,13 @@ import {deskHandshake} from '../../lib/session.mjs';
 // Controlled cryptographic collaborator rejects forged inputs; genuine Wire signatures are tested by the App group.
 /** @param {any} [options] */
 async function fixture(options = {}) {
-    let now = 10, calls = 0;
+    let now = 10, calls = 0, initialized = false;
     const tuple = {account: 'a', office: 'o', desk: 'd'};
     const security = {thumbprint: async () => 'desk', nonce: async () => 'nonce',
-        verifySignature: async ({compact}) => {if (compact === 'forged') throw Error('Bad signature'); return {message: compact, signerKey: 'gate', messageHash: 'hash'};},
-        compactHash: async () => 'hash', signLogical: async ({message}) => message,
+        verifySignature: async ({compact}) => {await options.beforeVerify?.(compact); if (compact === 'forged') throw Error('Bad signature'); return {message: compact, signerKey: 'gate', messageHash: 'hash'};},
+        compactHash: async ({compact}) => {await options.beforeHash?.(compact); return 'hash';}, signLogical: async ({message}) => message,
         deriveAuthorization: async () => ({authorization: 'authorization', approvalHash: 'approval'}),
-        deriveSession: async () => ({session: 'session', readings: {}}), snapshotDigest: async () => {await options.beforeDigest?.(); return {contentHash: 'content'};}};
+        deriveSession: async () => ({session: 'session', readings: {}}), snapshotDigest: async () => {if (initialized) await options.beforeDigest?.(); return {contentHash: 'content'};}};
     const rules = {allocateSequence: ({state}) => ({sequence: String(state.next), state: {next: state.next + 1n}}),
         advanceReplay: ({state, sequence}) => {if (BigInt(sequence) <= state.top) throw Error('Replay'); return {top: BigInt(sequence), bitmap: 1n};},
         checkSessionContext: ({record}) => {if (record.message.session !== 'session') throw Error('Wrong session'); if (record.message.route === 'foreign') throw Error('Wrong route');},
@@ -24,6 +24,7 @@ async function fixture(options = {}) {
                 return {outcome: 'not-executed', evidence: {origin: 'desk', effects: 'none', reason: 'Invalid text'}};
             calls++; return {outcome: 'execution-success', data: input, evidence: {origin: 'desk', effects: 'none', reason: 'Returned text'}};
         }}]}], initialGrants: ['call'], ...options});
+    initialized = true;
     const request = {kind: 'invocation.request', session: 'session', seq: '0', operation: 'call', invocation: 'invocation-id', arguments: {text: 'hello'}};
     const ready = async () => {await desk.hello({kind: 'session.hello'}, {}); await desk.approve(); await desk.confirm({kind: 'session.confirm'});
         await desk.approveMount(); await desk.acceptance(); await desk.publication();};
@@ -130,4 +131,42 @@ test('harmless Promise executor is supported and reserves replay before awaiting
 test('revocation during initial Snapshot digest prevents stale publication', async () => {
     const f = await fixture({beforeDigest: () => f.desk.revokeOperation('call')});
     await assert.rejects(f.ready(), /rejected/); assert.equal(f.calls(), 0);
+});
+
+test('catalog and initial Grants detach from the original configuration before initialization awaits', async () => {
+    const selected = {...operation('call'), definition: structuredClone(definition)};
+    const adapters = [{operations: [selected]}], initialGrants = ['call'];
+    const creating = fixture({adapters, initialGrants});
+    selected.code = 'changed'; selected.definition.document.input = 'changed';
+    adapters[0].operations.length = 0; initialGrants.length = 0;
+    const f = await creating;
+    await f.desk.hello({kind: 'session.hello'}, {}); await f.desk.approve(); await f.desk.confirm({kind: 'session.confirm'});
+    assert.deepEqual((await f.desk.approveMount()).initialGrants, ['call']);
+    await f.desk.acceptance();
+    assert.deepEqual((await f.desk.publication()).snapshot.operations, [{code: 'call', definition}]);
+    assert.equal((await f.desk.invocation(f.request)).outcome, 'execution-success');
+});
+
+test('Grant revocation or Session invalidation during signature verification prevents dispatch', async () => {
+    for (const change of ['grant', 'session']) {
+        const entered = Promise.withResolvers(), release = Promise.withResolvers();
+        const f = await fixture({beforeVerify: async compact => {
+            if (compact.kind === 'invocation.request') {entered.resolve(); await release.promise;}
+        }});
+        await f.ready(); const pending = f.desk.invocation(f.request); await entered.promise;
+        if (change === 'grant') f.desk.revokeOperation('call'); else f.desk.invalidate();
+        release.resolve();
+        if (change === 'grant') assert.equal((await pending).outcome, 'not-executed');
+        else await assert.rejects(pending, /rejected/);
+        assert.equal(f.desk.executionCount, 0); assert.equal(f.calls(), 0);
+    }
+});
+
+test('Session invalidation during result hashing cannot return stale signed evidence', async () => {
+    const f = await fixture({beforeHash: compact => {
+        if (compact.kind === 'invocation.result') f.desk.invalidate();
+    }});
+    await f.ready();
+    await assert.rejects(f.desk.invocation(f.request), /rejected/);
+    assert.equal(f.desk.executionCount, 1); assert.equal(f.desk.evidence, null);
 });
