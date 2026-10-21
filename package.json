@@ -2,7 +2,7 @@
   "name": "@flancer32/pde-desk-core",
   "version": "0.1.0",
   "private": true,
-  "description": "Platform-neutral Desk authority and execution coordination. Scaffold only.",
+  "description": "Bounded Desk trust, Mount Grants, Snapshot, replay and harmless execution coordination.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
