@@ -10,7 +10,7 @@ async function fixture(options = {}) {
         verifySignature: async ({compact}) => {await options.beforeVerify?.(compact); if (compact === 'forged') throw Error('Bad signature'); return {message: compact, signerKey: 'gate', messageHash: 'hash'};},
         compactHash: async ({compact}) => {await options.beforeHash?.(compact); return 'hash';}, signLogical: async ({message}) => message,
         deriveAuthorization: async () => ({authorization: 'authorization', approvalHash: 'approval'}),
-        deriveSession: async () => ({session: 'session', readings: {}}), snapshotDigest: async () => {if (initialized) await options.beforeDigest?.(); return {contentHash: 'content'};}};
+        deriveSession: async () => ({session: 'session', readings: {}}), snapshotDigest: async ({snapshot}) => {if (initialized) await options.beforeDigest?.(); return {contentHash: JSON.stringify(snapshot)};}};
     const rules = {allocateSequence: ({state}) => ({sequence: String(state.next), state: {next: state.next + 1n}}),
         advanceReplay: ({state, sequence}) => {if (BigInt(sequence) <= state.top) throw Error('Replay'); return {top: BigInt(sequence), bitmap: 1n};},
         checkSessionContext: ({record}) => {if (record.message.session !== 'session') throw Error('Wrong session'); if (record.message.route === 'foreign') throw Error('Wrong route');},
@@ -198,7 +198,7 @@ test('retained relationship rejects unsupported, misbound, expanded or inconsist
         r => {r.approval.deskKey = 'foreign';}, r => {r.gateJwk.x = 'foreign';},
         r => {r.approval.authorization = 'foreign';}, r => {r.approval.approvalHash = 'foreign';},
         r => {r.grants.push('extra');}, r => {r.snapshot.contentHash = 'foreign';},
-        r => {r.snapshot.revision = '1';}, r => {r.reconnectable = false;}]) {
+        r => {r.snapshot.revision = '01';}, r => {r.reconnectable = false;}]) {
         const relationship = first.desk.relationship(); mutate(relationship);
         await assert.rejects(fixture({relationship}), /relationship|Grant/);
     }
@@ -247,4 +247,79 @@ test('repeated revocation waits for the same durable reduction and cannot acknow
         if (fails) await assert.rejects(f.desk.revokeOperation('call'), /Durable reduction failed/);
         else await f.desk.revokeOperation('call');
     }
+});
+
+test('supported reduction commits revision one and preserves the relationship without restoring initial Grants', async () => {
+    const records = [];
+    const f = await fixture({onSnapshot: async record => {records.push(record);}});
+    await f.ready(); const original = f.desk.relationship();
+    await f.desk.revokeOperation('call');
+    assert.equal(records.length, 1);
+    const current = f.desk.relationship();
+    assert.deepEqual(current.approval, original.approval);
+    assert.deepEqual(current.approval.initialGrants, ['call']);
+    assert.deepEqual(current.grants, []);
+    assert.equal(current.reconnectable, true);
+    assert.equal(current.snapshot.revision, '1');
+    assert.deepEqual(current.snapshot.snapshot.operations, []);
+    assert.equal((await f.desk.invocation(f.request)).outcome, 'not-executed');
+    const publication = await f.desk.publication();
+    assert.equal(publication.revision, '1');
+    assert.deepEqual(publication.snapshot.operations, []);
+    assert.equal(publication.authorization, original.approval.authorization);
+    await f.desk.revokeOperation('call');
+    assert.equal(records.length, 1);
+    await assert.rejects(f.desk.publication(), /unchanged|rejected/);
+    const restored = await fixture({relationship: current});
+    await restored.desk.hello({kind: 'session.hello'}, {}); await restored.desk.approve();
+    await restored.desk.confirm({kind: 'session.confirm'});
+    assert.equal((await restored.desk.publication()).revision, '1');
+    assert.equal((await restored.desk.invocation(restored.request)).outcome, 'not-executed');
+    assert.deepEqual(restored.desk.relationship().grants, []);
+});
+
+test('supported reduction storage failure rejects repeated acknowledgments and blocks publication and execution', async () => {
+    let commits = 0;
+    const f = await fixture({onSnapshot: async () => {commits++; throw Error('Snapshot storage failed');}});
+    await f.ready();
+    await assert.rejects(f.desk.revokeOperation('call'), /Snapshot storage failed/);
+    await assert.rejects(f.desk.revokeOperation('call'), /Snapshot storage failed/);
+    await assert.rejects(f.desk.publication());
+    await assert.rejects(f.desk.invocation(f.request));
+    assert.equal(commits, 1); assert.equal(f.calls(), 0);
+});
+
+test('supported reduction duplicates share the commit barrier and deny old-Session execution while storage is pending', async () => {
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    let commits = 0, acknowledged = 0;
+    const f = await fixture({onSnapshot: async () => {commits++; entered.resolve(); await release.promise;}});
+    await f.ready();
+    const first = f.desk.revokeOperation('call').then(() => {acknowledged++;});
+    await entered.promise;
+    const second = f.desk.revokeOperation('call').then(() => {acknowledged++;});
+    await Promise.resolve();
+    assert.equal(acknowledged, 0); assert.equal(commits, 1);
+    assert.equal((await f.desk.invocation(f.request)).outcome, 'not-executed');
+    await assert.rejects(f.desk.publication());
+    assert.throws(() => f.desk.relationship());
+    release.resolve(); await Promise.all([first, second]);
+    assert.equal(acknowledged, 2);
+    assert.equal(f.desk.relationship().snapshot.revision, '1');
+});
+
+test('retained revisions use canonical Wire uint64 and exhaustion never wraps or publishes', async () => {
+    const first = await fixture(); await first.ready();
+    for (const revision of ['', '00', '01', '-1', '+1', '1.0', '1e1', ' 1', '18446744073709551616', 1, null]) {
+        const relationship = first.desk.relationship(); relationship.snapshot.revision = revision;
+        await assert.rejects(fixture({relationship}), /relationship/);
+    }
+    const relationship = first.desk.relationship(); relationship.snapshot.revision = '18446744073709551615';
+    let commits = 0;
+    const f = await fixture({relationship, onSnapshot: async () => {commits++;}});
+    await f.desk.hello({kind: 'session.hello'}, {}); await f.desk.approve(); await f.desk.confirm({kind: 'session.confirm'});
+    assert.equal((await f.desk.publication()).revision, '18446744073709551615');
+    await assert.rejects(f.desk.revokeOperation('call'), /exhausted/);
+    await assert.rejects(f.desk.publication());
+    await assert.rejects(f.desk.invocation(f.request));
+    assert.equal(commits, 0); assert.equal(f.calls(), 0);
 });

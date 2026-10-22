@@ -17,3 +17,9 @@
 
 - Reject malformed Definitions during initialization using existing injected Wire validation.
 - Revalidate Session applicability after result hashing; cover configuration mutation and verification-boundary authority changes.
+
+## Phase II.5.1 — Snapshot revision and Grant reduction
+
+- Await coherent relationship persistence before acknowledging a supported Grant reduction.
+- Preserve immutable approval, current Session and reconnectable revision continuity.
+- Publish changed complete Snapshots with monotonic canonical uint64 revisions.

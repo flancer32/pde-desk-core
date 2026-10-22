@@ -1,5 +1,6 @@
-export function deskHandshake({ security, checkHandshakeContext, limits, tuple, sample, applicable, maxAgeMs, rules, bounds, identity, adapters, initialGrants, relationship, onRevoke }: {
+export function deskHandshake({ security, checkHandshakeContext, limits, tuple, sample, applicable, maxAgeMs, rules, bounds, identity, adapters, initialGrants, relationship, onRevoke, onSnapshot }: {
     relationship?: any;
+    onSnapshot?: ((record: any) => Promise<void>) | null;
     onRevoke?: (() => Promise<void>) | null;
     security: any;
     checkHandshakeContext: any;
