@@ -29,3 +29,7 @@ state and never derives Grants from `initialGrants`. No Session state is exporte
 The legacy `onRevoke` callback remains a terminal fail-closed fallback when
 `onSnapshot` is not supplied. Grant expansion, dynamic Catalog changes, multi-tab
 ownership and automatic synchronization/retry remain unsupported.
+
+### Selective verification
+
+`npm run verify:fast` exercises real Desk lifecycle and one authorized dispatch with controlled crypto/clock collaborators. `npm run verify` remains full L1. Select integration and deep checks by the [canonical verification policy](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/implementation/verification-and-compatibility.md); see [local commands and limits](ctx/docs/code/testing.md). Standards follow the [modern-first strategy](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/implementation/teqfw.md#modern-first-external-standards).

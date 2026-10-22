@@ -11,7 +11,7 @@ Prerequisites: explicit locked install and the installed validator CLIs. src/ Te
 
 Passing PackageInfo tests proves identity only. Local mocked collaborator tests do not prove cryptography; genuine signed cross-package exchanges belong to the designated App group, Wire cryptography to Wire. Browser-specific field qualification requires real browser evidence. Deferred: Dynamic Catalog changes, Grant expansion, advanced async effect/authorization coordination, durable identity/execution state and production Resource execution remain deferred. Revocation blocks new executor invocations immediately; supported persisted reductions can be published on the established Session. Promise-returning harmless executors are supported; delayed external effects or Person confirmation after an internal await are excluded until current-authority coordination is implemented.
 
-Re-run L1 for changes to owned behavior, exports, dependencies or context; Group Full for changed cross-package contracts. Inspect actual packed allowlists and git diff --check before authorized commits. Never package environment secrets or private context.
+Select fast, targeted owner, direct-consumer and group checks from the canonical scope/risk policy. Context-only edits require documentation validation, not runtime L1; L3 requires an explicit cross-boundary risk or audit. Inspect actual packed allowlists and git diff --check before authorized commits. Never package environment secrets or private context.
 
 
 Phase II.5.1 supports established Grant reduction through `onSnapshot(record)`.

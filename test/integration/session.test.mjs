@@ -323,3 +323,11 @@ test('retained revisions use canonical Wire uint64 and exhaustion never wraps or
     await assert.rejects(f.desk.invocation(f.request));
     assert.equal(commits, 0); assert.equal(f.calls(), 0);
 });
+
+
+test('Local Fast: authorized ordinary Desk execution', async () => {
+    const f = await fixture(); await f.ready();
+    const result = await f.desk.invocation(f.request);
+    assert.equal(result.outcome, 'execution-success');
+    assert.deepEqual(result.data, {text: 'hello'}); assert.equal(f.calls(), 1);
+});

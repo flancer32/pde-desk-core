@@ -42,7 +42,8 @@
     "check:esm": "teqfw-esm-validator .",
     "pack:check": "npm pack --dry-run",
     "verify": "npm run test && npm run typecheck && npm run check:platform && npm run check:esm && npm run check:context && npm run pack:check && npm run check:boundaries",
-    "check:boundaries": "node scripts/check-boundaries.mjs"
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "verify:fast": "node --test --test-name-pattern='^Local Fast: authorized ordinary Desk execution$' test/integration/session.test.mjs"
   },
   "devDependencies": {
     "@teqfw/di": "2.11.0",
