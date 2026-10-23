@@ -64,6 +64,6 @@
     }
   },
   "dependencies": {
-    "@flancer32/pde-desk-api": "git+https://github.com/flancer32/pde-desk-api.git#8bfaca5ee93cc56fba5745d65414faad0a29f357"
+    "@flancer32/pde-desk-api": "git+https://github.com/flancer32/pde-desk-api.git#main"
   }
 }
