@@ -81,6 +81,31 @@ test('empty grants export an empty authorized surface and never dispatch', async
     assert.deepEqual((await f.desk.publication()).snapshot.operations, []);
     assert.equal((await f.desk.invocation(f.request)).outcome, 'not-executed'); assert.equal(f.calls(), 0);
 });
+test('signed Acceptance commits a Desk relationship without fabricating a Snapshot', async () => {
+    const records = [];
+    const f = await fixture({onAcceptance: async record => records.push(record)});
+    await f.desk.hello({kind:'session.hello'}, {kty:'OKP',crv:'Ed25519',x:'gate-public'});
+    await f.desk.approve(); await f.desk.confirm({kind:'session.confirm'});
+    await f.desk.approveMount();
+    assert.deepEqual(records, []);
+    const signed = await f.desk.acceptance();
+    assert.equal(signed.kind, 'trust.acceptance');
+    assert.equal(records.length, 1);
+    assert.equal(records[0].snapshot, null);
+    assert.deepEqual(records[0].grants, ['call']);
+    assert.deepEqual(f.desk.relationship(), records[0]);
+    await assert.rejects(f.desk.invocation(f.request));
+    await assert.rejects(fixture({relationship:records[0]}), /Snapshot synchronization pending/);
+});
+test('failed Desk relationship persistence prevents Trust Acceptance handoff', async () => {
+    const f = await fixture({onAcceptance: async () => {throw Error('storage failed');}});
+    await f.desk.hello({kind:'session.hello'}, {});
+    await f.desk.approve(); await f.desk.confirm({kind:'session.confirm'});
+    await f.desk.approveMount();
+    await assert.rejects(f.desk.acceptance(), /storage failed/);
+    assert.equal(f.desk.phase, 'invalid');
+    assert.throws(() => f.desk.relationship());
+});
 test('invalid and duplicate adapter configuration fails before initialization', async () => {
     for (const adapters of [null, {}, [null], [{}], [{operations: [null]}],
         ...['Upper', '', 'a'.repeat(33), 'two.words'].map(code => [{operations: [operation(code)]}]),

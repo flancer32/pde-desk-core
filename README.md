@@ -30,6 +30,15 @@ The legacy `onRevoke` callback remains a terminal fail-closed fallback when
 `onSnapshot` is not supplied. Grant expansion, dynamic Catalog changes, multi-tab
 ownership and automatic synchronization/retry remain unsupported.
 
+O2.1 permits a Person-approved, signed Trust Acceptance to commit a Desk-owned
+relationship before any Snapshot exists. The optional `onAcceptance(record)`
+capability receives a validated approval/Grant record with `snapshot: null` and
+must complete durable storage before `acceptance()` returns its signed Wire
+message for relay. A failed commit invalidates the attempt. This state exposes
+no Operation; ordinary existing-mode reconnection with a null Snapshot is
+deferred. A real accepted Snapshot still uses the prior strict digest and
+revision validation.
+
 ### Selective verification
 
 `npm run verify:fast` exercises real Desk lifecycle and one authorized dispatch with controlled crypto/clock collaborators. `npm run verify` remains full L1. Select integration and deep checks by the [canonical verification policy](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/implementation/verification-and-compatibility.md); see [local commands and limits](ctx/docs/code/testing.md). Standards follow the [modern-first strategy](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/implementation/teqfw.md#modern-first-external-standards).
