@@ -46,9 +46,9 @@
     "verify:fast": "node --test --test-name-pattern='^Local Fast: authorized ordinary Desk execution$' test/integration/session.test.mjs"
   },
   "devDependencies": {
-    "@teqfw/di": "2.11.0",
-    "@types/node": "24.19.2",
-    "typescript": "5.9.3"
+    "@teqfw/di": ">=2.11.0 <3.0.0",
+    "@types/node": ">=24.19.2 <25.0.0",
+    "typescript": ">=5.9.3 <6.0.0"
   },
   "teqfw": {
     "fw": {
