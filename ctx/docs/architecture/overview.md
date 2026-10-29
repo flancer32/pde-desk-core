@@ -1,7 +1,7 @@
 # Implementation Boundary
 
 - Path: `ctx/docs/architecture/overview.md`
-- Changed: `20261021`
+- Changed: `20261029`
 
 lib/session.mjs owns ./session and its private static Code-to-executor Map. Identity/key, Security/Rules, clock, ResourceAdapter[] and explicit initialGrants are injected. Separate approveMount() approves the selected Grant snapshot. revokeOperation(code) immediately removes current execution authority. A complete versioned Snapshot exports only implemented-and-granted Operations in ascending ASCII order with complete Definitions and optional timeoutMs. Core passes unchanged arguments and only invocationId to the executor; no private authority capabilities are exposed. No Gate Core, DOM, HTTP or key generation imports.
 
@@ -22,3 +22,11 @@ state and never derives Grants from `initialGrants`. No Session state is exporte
 The legacy `onRevoke` callback remains a terminal fail-closed fallback when
 `onSnapshot` is not supplied. Grant expansion, dynamic Catalog changes, multi-tab
 ownership and automatic synchronization/retry remain unsupported.
+
+## Session and Invocation containment
+
+The canonical [Mount lifecycle](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/contracts/desk-mount-lifecycle.md), [establishment/reconnection interaction](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/interactions/mount-establishment-reconnection.md), and [Invocation contract](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/contracts/invocation-execution.md) distinguish persistent relationship evidence, temporary authenticated Session and one execution attempt. Core consumes explicit security/time/authority capabilities; it must never infer Session authority from browser transport readiness or initiate authentication on SSE restoration.
+
+Current `invocation()` verifies signed context, reserves replay state and checks admission before invoking the Resource. Executor exceptions become signed Unknown Outcome evidence; they do not invalidate the Session. Preserve this boundary. Invalid Session/clock continuity or exhausted security state can independently terminate the affected Session, while retained approval/Grants remain separately owned. Missing/inconsistent retained records fail before authentication; no fallback to new trust or reconstructed authority is permitted.
+
+The application currently promotes some rejected Invocation promises into channel and Session invalidation. That is a consumer integration gap, not a Core requirement. Separate operation failure reporting from Session invalidation without introducing transport knowledge into Core. A fresh Session uses a genuinely fresh authenticated transcript and directional state only when an explicit interaction requires it; it never resets a used Session's windows.
