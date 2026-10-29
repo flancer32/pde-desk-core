@@ -37,14 +37,28 @@ test('no approval/Grant cannot dispatch; signed lifecycle permits one harmless e
     await assert.rejects(f.desk.invocation(f.request), /Replay/); assert.equal(f.calls(), 1);
     assert.equal(Reflect.get(f.desk, 'privateKey'), undefined); assert.equal(Reflect.get(f.desk, 'sign'), undefined);
 });
-test('revoked Grant, expired budget and invalid arguments refuse without execution and consume valid replay', async () => {
-    for (const fault of ['grant', 'time', 'arguments']) {
+test('revoked Grant and invalid arguments refuse without execution and consume valid replay', async () => {
+    for (const fault of ['grant', 'arguments']) {
         const f = await fixture(); await f.ready();
-        if (fault === 'grant') f.desk.revokeOperation('call'); if (fault === 'time') f.expire();
+        if (fault === 'grant') f.desk.revokeOperation('call');
         const request = {...f.request, arguments: fault === 'arguments' ? {extra: true} : f.request.arguments};
         assert.equal((await f.desk.invocation(request)).outcome, 'not-executed'); assert.equal(f.calls(), 0);
         await assert.rejects(f.desk.invocation(f.request), /Replay/);
     }
+});
+test('a delayed Invocation executes under current authority and still rejects replay', async () => {
+    const f = await fixture(); await f.ready(); f.expire();
+    assert.equal((await f.desk.invocation(f.request)).outcome, 'execution-success');
+    assert.equal(f.calls(), 1);
+    await assert.rejects(f.desk.invocation(f.request), /Replay/);
+});
+test('a v2 Hello produces a v2 Challenge without cross-endpoint clock readings', async () => {
+    const f = await fixture();
+    await f.desk.hello({kind:'session.hello',lv:2}, {kty:'OKP',crv:'Ed25519',x:'gate-public'});
+    const challenge = await f.desk.approve();
+    assert.equal(challenge.lv, 2);
+    assert.equal(Object.hasOwn(challenge, 'd2Ms'), false);
+    assert.equal(Object.hasOwn(challenge, 'd3Ms'), false);
 });
 test('forged signature, wrong session and invalidation reject before dispatch', async () => {
     const f = await fixture(); await f.ready();
