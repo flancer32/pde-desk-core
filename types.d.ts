@@ -1,6 +1,32 @@
-// Canonical ambient map for the sole implemented scaffold component.
+import '@flancer32/pde-wire';
+import type {ResourceAdapter} from '@flancer32/pde-desk-api';
+export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateKey:CryptoKey};
+export type Delivery = {office:string; desk:string; communication:string};
+export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
+    state?:any; save?:(state:any)=>Promise<void>; allowArguments?:(input:any)=>boolean};
+export interface DeskService {
+    readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
+    attach(input:{office:string;desk:string;label:string;defaultExposition?:string[]}):Promise<any>;
+    detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey):Promise<string>; removeGate(gate:string):Promise<any>;
+    setDefaultExposition(office:string,codes:string[]):Promise<any>; setPolicy(context:any,codes:string[]):Promise<any>;
+    removeAccess(context:any):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
+    receive(compact:string,delivery:Delivery):Promise<string>;
+}
+export {createDesk} from './src/Desk.mjs';
+export default function Desk(options:{options:DeskOptions}):ReturnType<typeof import('./src/Desk.mjs').createDesk>;
 declare global {
+    type Pde_Desk_Core_Options = DeskOptions;
+    type Pde_Desk_Core_Identity = Identity;
+    type Pde_Desk_Core_Codes = string[];
+    type Pde_Desk_Core_Delivery = Delivery;
+    type Pde_Desk_Core_Adapters = readonly ResourceAdapter[];
+    type Pde_Desk_Core_Save = (state:any)=>Promise<void>;
+    type Pde_Desk_Core_ArgumentPolicy = (input:any)=>boolean;
+    type Pde_Desk_Core_Action = (state:any)=>any;
+    type Pde_Desk_Core_Channel = {communication:string; desk:string; seen:Map<string,{compact:string;result:Promise<string>}>};
+    type Pde_Desk_Core_Service = DeskService;
+    type Pde_Desk_Core_Desk = ReturnType<typeof import('./src/Desk.mjs').default>;
+    type Pde_Desk_Core_Desk__createDesk = typeof import('./src/Desk.mjs').createDesk;
     type Pde_Desk_Core_PackageInfo = import('./src/PackageInfo.mjs').default;
     type Pde_Desk_Core_PackageInfo__Class = typeof import('./src/PackageInfo.mjs').default;
 }
-export {};

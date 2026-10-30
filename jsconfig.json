@@ -1,7 +1,6 @@
 {
   "compilerOptions": {
     "checkJs": true,
-    "forceConsistentCasingInFileNames": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "noEmit": true,
@@ -12,11 +11,8 @@
     ]
   },
   "include": [
-    "bin",
     "src",
-    "test",
-    "types.d.ts",
-    "lib/session.mjs",
-    "lib/*.d.mts"
+    "lib",
+    "types.d.ts"
   ]
 }

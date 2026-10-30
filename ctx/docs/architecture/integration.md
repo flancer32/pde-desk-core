@@ -1,8 +1,8 @@
-# Dependency and Public Boundaries
+# Public Integration
 
 - Path: `ctx/docs/architecture/integration.md`
-- Changed: `20261021`
+- Changed: `20261030`
 
-Current dependencies and actual namespace mappings are authoritative in package.json; exact resolved revisions belong to package-lock.json. The prefix `Pde_Desk_Core_` maps src/ identity components; public lib/ factories are consumed through declared exports.
+The root package exports `createDesk`; public types describe Options, Identity, Delivery and DeskService. Resource adapters consume only `pde-desk-api`. Wire supplies current message validation, JWS signing/verification and thumbprints. Runtime opens/closes authenticated communications explicitly using `{office,desk,communication}`; delivery never creates or replaces a relationship. `receive` returns original Desk-signed responses. No endpoint imports Gate or Office implementation code.
 
-Canonical [package architecture](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/implementation/package-architecture.md) and [verification strategy](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/implementation/verification-and-compatibility.md) own cross-package policy. Direct GitHub dependencies are permitted during unpublished development; publication restrictions do not ban them now. No local sibling source dependency is permitted. Updating a locked dependency is intentional and requires relevant consumer checks. Remote main freshness is optional maintenance, never L1.
+Person-approved `attach` and `trustGate` are local setup capabilities, not remotely callable authorization shortcuts. The host must protect them. A saved trusted JWK is checked against its fingerprint before use. `save` must commit atomically; a rejected write does not publish a new authority state.

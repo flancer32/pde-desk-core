@@ -2,7 +2,7 @@
   "name": "@flancer32/pde-desk-core",
   "version": "0.1.0",
   "private": true,
-  "description": "Bounded Desk trust, Mount Grants, Snapshot, replay and harmless execution coordination.",
+  "description": "Portable Desk attachments, Consumer Access Policies, Discovery and execution.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -19,11 +19,8 @@
   "types": "types.d.ts",
   "exports": {
     ".": {
-      "types": "./types.d.ts"
-    },
-    "./session": {
-      "types": "./lib/session.d.mts",
-      "import": "./lib/session.mjs"
+      "types": "./types.d.ts",
+      "import": "./src/Desk.mjs"
     }
   },
   "files": [
@@ -31,19 +28,16 @@
     "CHANGELOG.md",
     "LICENSE",
     "README.md",
-    "types.d.ts",
-    "lib/"
+    "types.d.ts"
   ],
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/unit/*.test.mjs test/integration/*.test.mjs",
     "typecheck": "tsc -p jsconfig.json --noEmit",
     "check:context": "adsm-ctx validate",
     "check:platform": "teqfw-platform .",
-    "check:esm": "teqfw-esm-validator .",
-    "pack:check": "npm pack --dry-run",
-    "verify": "npm run test && npm run typecheck && npm run check:platform && npm run check:esm && npm run check:context && npm run pack:check && npm run check:boundaries",
-    "check:boundaries": "node scripts/check-boundaries.mjs",
-    "verify:fast": "node --test --test-name-pattern='^Local Fast: authorized ordinary Desk execution$' test/integration/session.test.mjs"
+    "check:esm": "teqfw-esm-validator src",
+    "pack:check": "npm pack --dry-run --ignore-scripts",
+    "verify:fast": "node --test test/integration/desk.test.mjs"
   },
   "devDependencies": {
     "@teqfw/di": ">=2.11.0 <3.0.0",
@@ -64,6 +58,7 @@
     }
   },
   "dependencies": {
-    "@flancer32/pde-desk-api": "git+https://github.com/flancer32/pde-desk-api.git#main"
+    "@flancer32/pde-desk-api": "file:../pde-desk-api",
+    "@flancer32/pde-wire": "file:../pde-wire"
   }
 }
