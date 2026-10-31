@@ -1,8 +1,14 @@
 # Desk Core Architecture
 
 - Path: `ctx/docs/architecture/overview.md`
-- Changed: `20261030`
+- Changed: `20261031`
 
 `src/Desk.mjs` is the single authored behavior owner. `createDesk` accepts injected Wire, persistent identity, ResourceAdapters, initial Default Exposition, committed state/save capability and optional local argument predicate. The default TeqFW factory selects the same behavior through the host's Options contract. No DOM, IndexedDB, Node transport, mobile lifecycle or clock implementation enters Core. Identity has independent `deskId` UUID and signing key identity.
 
-One Office attachment owns its route, label and Default Exposition independently of Gate connections. Each Gate/account/access/Office enrollment copies that attachment's Default Exposition into its initial Policy. Later changes do not silently widen existing Policies. Desk-local edits/removal need no Gate call. Persistent records and ephemeral channels are separate.
+One Office attachment owns its route, label, optional pinned Office public key and Default Exposition independently of Gate connections. `attach` can record a key during Person-approved setup; `bindOfficeKey` can pin the first key for a legacy attachment, but rejects replacement. Old attachment records without a key remain loadable and need explicit host approval before a key is bound. The browser host must establish fresh mutual proof before opening the corresponding communication.
+
+Each Gate/account/access/Office enrollment copies that attachment's Default Exposition into its initial Policy. Later changes do not silently widen existing Policies. Desk-local edits/removal need no Gate call. Persistent records and ephemeral channels are separate.
+
+Removing Gate trust marks every enrollment under that Gate removed in the same serialized state commit. Re-trusting the same key does not clear these tombstones, and replaying the old enrollment message returns a refused result instead of its cached earlier success. Detaching an Office also retains its removed enrollment identities, so reattachment cannot reactivate them. Receive captures the current immutable state before asynchronous signature verification and rejects if a state commit changes it; enrollment checks the same state again inside the serialized commit. Invocation rechecks state, channel, trust, enrollment and Policy immediately before executor initiation.
+
+This Core does not implement the full canonical Consumer Access activation protocol: `access.enroll` creates a local record when received from a trusted Gate and the attachment is applicable. Pending identity activation across every selected Desk and Person approval belong to surrounding Gate/Office flows and are not verified by this package.

@@ -21,7 +21,9 @@ const detach = value => structuredClone(value);
  * @returns {Pde_Desk_Core_Service} */
 export function createDesk({wire, identity, adapters, defaultExposition = [], state = null,
     save = async () => {}, allowArguments = () => true}) {
-    if (!identifier(identity?.deskId) || !identity.privateKey || !identity.publicJwk || !wire) throw Error('Invalid Desk capabilities');
+    if (!identifier(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
+        identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
+        identity.publicJwk.d !== undefined || !wire) throw Error('Invalid Desk capabilities');
     const operations = new Map();
     for (const adapter of adapters) for (const operation of adapter.operations) {
         if (!route(operation.code) || operations.has(operation.code) || typeof operation.execute !== 'function' ||
@@ -40,9 +42,17 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
     let current = state === null ? {version: 3, deskId: identity.deskId, attachments: [], gates: [], accesses: []} : detach(state);
     if (current.version !== 3 || current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'accesses'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
+    if (current.attachmentRevision === undefined) current.attachmentRevision = 0;
+    if (!Number.isSafeInteger(current.attachmentRevision) || current.attachmentRevision < 0) throw Error('Invalid attachment revision');
     // Stored records are local authority, never transport assertions; reject malformed records.
     for (const attachment of current.attachments) {
         if (!identifier(attachment.office) || !route(attachment.desk) || !identifier(attachment.label)) throw Error('Invalid attachment');
+        if (attachment.officePublicJwk !== undefined && (attachment.officePublicJwk?.kty !== 'OKP' ||
+            attachment.officePublicJwk?.crv !== 'Ed25519' || typeof attachment.officePublicJwk.x !== 'string' ||
+            attachment.officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
+        if (attachment.relationshipRevision === undefined) attachment.relationshipRevision = 0;
+        if (!Number.isSafeInteger(attachment.relationshipRevision) || attachment.relationshipRevision < 0 ||
+            attachment.relationshipRevision > current.attachmentRevision) throw Error('Invalid relationship revision');
         attachment.defaultExposition = codes(attachment.defaultExposition);
     }
     if (new Set(current.attachments.map(a => a.office)).size !== current.attachments.length ||
@@ -52,7 +62,7 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
         gate.publicJwk?.kty !== 'OKP' || typeof gate.publicJwk.x !== 'string') throw Error('Invalid trusted Gate');
     for (const access of current.accesses) {
         if (!['gate','account','consumerAccess','office','desk','attempt'].every(name => identifier(access[name])) ||
-            typeof access.removed !== 'boolean' || !current.attachments.some(a => a.office === access.office && a.desk === access.desk))
+            typeof access.removed !== 'boolean' || !access.removed && !current.attachments.some(a => a.office === access.office && a.desk === access.desk))
             throw Error('Invalid Consumer Access');
         access.policy = codes(access.policy);
     }
@@ -92,13 +102,16 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
     /** @param {Pde_Wire_Message} request @param {string} reason @returns {Promise<string>} */
     const refused = (request, reason) => response(request, 'invocation.result', {invocation: request.body.invocation,
         outcome: 'not_executed', source: 'desk', reason});
-    /** @param {Pde_Wire_Message} request @param {Pde_Desk_Core_Channel} channel @param {Pde_Desk_Core_Delivery} delivery @returns {Promise<string>} */
-    const process = async (request, channel, delivery) => {
+    /** @param {Pde_Wire_Message} request @param {Pde_Desk_Core_Channel} channel @param {Pde_Desk_Core_Delivery} delivery @param {any} verifiedState @returns {Promise<string>} */
+    const process = async (request, channel, delivery, verifiedState) => {
         const c = request.context;
         if (c.office !== delivery.office || c.desk !== undefined && c.desk !== delivery.desk) throw Error('Wrong Desk attachment');
         if (request.type === 'access.enroll') {
             if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
             const approved = await commit(next => {
+                // A write queued after signature verification may have revoked/replaced
+                // this Gate while this enrollment waited for serialized persistence.
+                if (current !== verifiedState || !next.gates.some(g => g.gate === c.gate)) return false;
                 const attachment = next.attachments.find(a => a.office === c.office && a.desk === c.desk);
                 if (!attachment) return false;
                 const existing = next.accesses.find(a => keyOf(a) === keyOf(c));
@@ -126,7 +139,7 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
         await writing;
         channelAt(delivery);
-        if (channels.get(delivery.office) !== channel || !current.gates.some(g => g.gate === c.gate) ||
+        if (current !== verifiedState || channels.get(delivery.office) !== channel || !current.gates.some(g => g.gate === c.gate) ||
             !allowed(request, operation.code)) return refused(request, 'Desk authority changed before execution');
         let execution;
         try {
@@ -150,20 +163,47 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
     return Object.freeze({
         deskId: identity.deskId, publicJwk: identity.publicJwk,
         snapshot() {return detach(current);},
-        async attach({office, desk, label, defaultExposition: exposition = initial}) {
+        async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, defaultExposition: exposition = initial}) {
             if (!identifier(office) || !route(desk) || !identifier(label)) throw Error('Invalid attachment');
+            if (expectedAttachmentRevision !== undefined && (!Number.isSafeInteger(expectedAttachmentRevision) || expectedAttachmentRevision < 0))
+                throw Error('Invalid expected attachment revision');
+            if (officePublicJwk !== undefined && (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
+                typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
             const policy = codes(exposition);
             return commit(next => {
+                if (expectedAttachmentRevision !== undefined && next.attachmentRevision !== expectedAttachmentRevision)
+                    throw Error('Office attachment state changed');
                 if (next.attachments.some(a => a.office === office)) throw Error('Office already attached');
-                next.attachments.push({office, desk, label, defaultExposition: policy});
+                if (next.attachmentRevision === Number.MAX_SAFE_INTEGER) throw Error('Attachment revision exhausted');
+                next.attachmentRevision++;
+                next.attachments.push({office, desk, label, relationshipRevision:next.attachmentRevision,
+                    ...(officePublicJwk ? {officePublicJwk:detach(officePublicJwk)} : {}), defaultExposition: policy});
+                return next.attachmentRevision;
+            });
+        },
+        async bindOfficeKey(office, officePublicJwk, relationshipRevision) {
+            if (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
+                typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined ||
+                !Number.isSafeInteger(relationshipRevision) || relationshipRevision < 0)
+                throw Error('Invalid Office attachment key or revision');
+            return commit(next => {
+                const attachment = next.attachments.find(a => a.office === office);
+                if (!attachment) throw Error('Unknown attachment');
+                if (attachment.relationshipRevision !== relationshipRevision)
+                    throw Error('Office attachment relationship changed');
+                if (attachment.officePublicJwk && (attachment.officePublicJwk.x !== officePublicJwk.x ||
+                    attachment.officePublicJwk.crv !== officePublicJwk.crv || attachment.officePublicJwk.kty !== officePublicJwk.kty))
+                    throw Error('Office attachment key replacement requires a new relationship');
+                attachment.officePublicJwk = detach(officePublicJwk);
+                return attachment.relationshipRevision;
             });
         },
         async detach(office) {
-            // Stop new traffic before durable deletion; other attachments remain independent.
+            // Stop new traffic before durable removal; retain removed identities as tombstones.
             channels.delete(office);
             return commit(next => {
                 next.attachments = next.attachments.filter(a => a.office !== office);
-                next.accesses = next.accesses.filter(a => a.office !== office);
+                for (const access of next.accesses) if (access.office === office) access.removed = true;
             });
         },
         async trustGate(publicJwk) {
@@ -174,7 +214,11 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
             });
             return gate;
         },
-        async removeGate(gate) {return commit(next => {next.gates = next.gates.filter(g => g.gate !== gate);});},
+        async removeGate(gate) {return commit(next => {
+            next.gates = next.gates.filter(g => g.gate !== gate);
+            // A later trust of this key must not restore Consumer Access enrolled under it.
+            for (const access of next.accesses) if (access.gate === gate) access.removed = true;
+        });},
         async setDefaultExposition(office, value) {
             const policy = codes(value);
             return commit(next => {
@@ -205,17 +249,24 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
         async receive(compact, delivery) {
             const channel = channelAt(delivery);
             const candidate = wire.inspect(compact);
-            const gate = current.gates.find(g => g.gate === candidate.context.gate);
+            const verifiedState = current;
+            const gate = verifiedState.gates.find(g => g.gate === candidate.context.gate);
             if (!gate || gate.gate !== await wire.thumbprint(gate.publicJwk)) throw Error('Untrusted Gate');
             const request = await wire.verify(compact, gate.publicJwk);
-            if (channelAt(delivery) !== channel || !current.gates.includes(gate)) throw Error('Attachment or trust changed');
+            // State commits replace the immutable snapshot. Requiring the same snapshot
+            // binds this proof to the trust state inspected before asynchronous verification.
+            if (current !== verifiedState || channelAt(delivery) !== channel) throw Error('Attachment or trust changed');
             const duplicate = channel.seen.get(request.id);
             if (duplicate) {
                 if (duplicate.compact !== compact || request.type !== 'access.enroll') throw Error('Duplicate or conflicting request');
+                const access = current.accesses.find(a => keyOf(a) === keyOf(request.context));
+                if (!access || access.removed || access.desk !== delivery.desk)
+                    return response(request, 'access.enrolled', {attempt: request.body.attempt, deskId: identity.deskId,
+                        enrolled: false, source: 'desk', reason: 'Enrollment refused'});
                 return duplicate.result;
             }
             if (channel.seen.size >= 1024) throw Error('Attachment replay capacity exhausted');
-            const result = process(request, channel, delivery);
+            const result = process(request, channel, delivery, verifiedState);
             channel.seen.set(request.id, {compact, result});
             return result;
         },

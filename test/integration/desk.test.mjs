@@ -4,7 +4,7 @@ import {createWire} from '@flancer32/pde-wire';
 import {createDesk} from '../../src/Desk.mjs';
 
 async function fixture(options = {}) {
-    const wire = createWire({crypto: globalThis.crypto});
+    const wire = options.wire ?? createWire({crypto: globalThis.crypto});
     const gate = await wire.createIdentity();
     const identity = {...await wire.createIdentity(), deskId: crypto.randomUUID()};
     let executions = 0;
@@ -45,6 +45,31 @@ test('current Desk enrollment, live Discovery and signed Invocation use local au
     assert.equal(f.executions,1);
 });
 
+test('authenticated Office key binding survives reload and cannot silently replace an existing pin', async () => {
+    let persisted;
+    const f = await fixture({save:async state=>{persisted=structuredClone(state);}});
+    const office = await f.wire.createIdentity();
+    const relationshipRevision=f.desk.snapshot().attachments[0].relationshipRevision;
+    await f.desk.bindOfficeKey(f.delivery.office,office.publicJwk,relationshipRevision);
+    assert.equal(f.desk.snapshot().attachments[0].officePublicJwk.x,office.publicJwk.x);
+    assert.equal(persisted.attachments[0].officePublicJwk.x,office.publicJwk.x);
+    const restored = createDesk({wire:f.wire,identity:f.identity,adapters:f.adapters,defaultExposition:['call'],state:persisted});
+    assert.equal(restored.snapshot().attachments[0].officePublicJwk.x,office.publicJwk.x);
+    const replacement = await f.wire.createIdentity();
+    await assert.rejects(restored.bindOfficeKey(f.delivery.office,replacement.publicJwk,
+        restored.snapshot().attachments[0].relationshipRevision),/replacement requires a new relationship/);
+
+    const legacy = await fixture();
+    const staleAttachmentRevision = legacy.desk.snapshot().attachmentRevision;
+    const staleRevision = legacy.desk.snapshot().attachments[0].relationshipRevision;
+    await legacy.desk.detach(legacy.delivery.office);
+    await legacy.desk.attach({office:legacy.delivery.office,desk:legacy.delivery.desk,label:'Reapproved'});
+    assert.notEqual(legacy.desk.snapshot().attachments[0].relationshipRevision,staleRevision);
+    await assert.rejects(legacy.desk.bindOfficeKey(legacy.delivery.office,office.publicJwk,staleRevision),/relationship changed/);
+    await assert.rejects(legacy.desk.attach({office:'office-two',desk:'echo',label:'Stale',
+        officePublicJwk:office.publicJwk,expectedAttachmentRevision:staleAttachmentRevision}),/state changed/);
+});
+
 test('forgery, duplicate Invocation and stale communication never execute', async () => {
     const f = await fixture(); await f.enroll();
     const request = f.wire.message('invocation.request',f.context,{invocation:crypto.randomUUID(),operation:'call',arguments:{text:'x'}});
@@ -69,6 +94,138 @@ test('enrollment retries are content-bound and Default Exposition changes do not
     assert.equal((await f.invoke()).message.body.outcome,'success');
     await f.desk.removeAccess(f.context);
     assert.equal((await f.enroll()).message.body.enrolled,false);
+});
+
+test('removing Gate trust tombstones its enrollments and reapproval cannot restore them', async () => {
+    let holdSave = false;
+    let saveStarted;
+    let releaseSave;
+    let reachedRaceAuthorization;
+    const saving = new Promise(resolve => { saveStarted = resolve; });
+    const savingCanFinish = new Promise(resolve => { releaseSave = resolve; });
+    const reachedRace = new Promise(resolve => { reachedRaceAuthorization = resolve; });
+    const f = await fixture({
+        save: async () => {
+            if (holdSave) {
+                holdSave = false;
+                saveStarted();
+                await savingCanFinish;
+            }
+        },
+        allowArguments: ({arguments: args}) => {
+            if (args.marker === 'race') reachedRaceAuthorization();
+            return true;
+        },
+    });
+    const originalEnrollment = await f.enroll();
+    assert.equal(originalEnrollment.message.body.enrolled, true);
+
+    const otherGate = await f.wire.createIdentity();
+    await f.desk.trustGate(otherGate.publicJwk);
+    const otherContext = {...f.context, gate: otherGate.id, consumerAccess: 'other-access'};
+    const otherEnroll = f.wire.message('access.enroll', otherContext,
+        {attempt: 'other-enrollment', deskId: f.identity.deskId});
+    const otherCompact = await f.wire.sign(otherEnroll, otherGate);
+    const otherResult = await f.desk.receive(otherCompact, f.delivery);
+    assert.equal((await f.wire.verify(otherResult, f.identity.publicJwk)).body.enrolled, true);
+
+    // Hold the durable revocation while a request has passed initial authorization.
+    holdSave = true;
+    const removing = f.desk.removeGate(f.gate.id);
+    await saving;
+    const racingRequest = f.send('invocation.request', {
+        invocation: crypto.randomUUID(), operation: 'call', arguments: {marker: 'race'},
+    });
+    await reachedRace;
+    releaseSave();
+    await removing;
+    assert.equal((await racingRequest).message.body.outcome, 'not_executed');
+    assert.equal(f.executions, 0);
+
+    let snapshot = f.desk.snapshot();
+    assert.equal(snapshot.accesses.find(a => a.gate === f.gate.id).removed, true);
+    assert.equal(snapshot.accesses.find(a => a.gate === otherGate.id).removed, false);
+    assert.equal((await f.wire.verify(await f.desk.receive(otherCompact, f.delivery), f.identity.publicJwk)).body.enrolled, true);
+    const otherInvocation = f.wire.message('invocation.request', otherContext,
+        {invocation: crypto.randomUUID(), operation: 'call', arguments: {text: 'other'}});
+    const otherExecution = await f.desk.receive(await f.wire.sign(otherInvocation, otherGate), f.delivery);
+    assert.equal((await f.wire.verify(otherExecution, f.identity.publicJwk)).body.outcome, 'success');
+    assert.equal(f.executions, 1);
+
+    await f.desk.trustGate(f.gate.publicJwk);
+    const replay = await f.desk.receive(originalEnrollment.compact, f.delivery);
+    assert.equal((await f.wire.verify(replay, f.identity.publicJwk)).body.enrolled, false);
+    const refusedRetry = await f.send('access.enroll',
+        {attempt: 'new-attempt-for-old-access', deskId: f.identity.deskId});
+    assert.equal(refusedRetry.message.body.enrolled, false);
+    assert.equal((await f.invoke()).message.body.outcome, 'not_executed');
+    assert.equal(f.executions, 1);
+
+    const freshContext = {...f.context, consumerAccess: 'fresh-access'};
+    const fresh = await f.send('access.enroll',
+        {attempt: 'fresh-enrollment', deskId: f.identity.deskId}, freshContext);
+    assert.equal(fresh.message.body.enrolled, true);
+    const freshInvocation = await f.send('invocation.request', {
+        invocation: crypto.randomUUID(), operation: 'call', arguments: {text: 'fresh'},
+    }, freshContext);
+    assert.equal(freshInvocation.message.body.outcome, 'success');
+    assert.equal(f.executions, 2);
+    snapshot = f.desk.snapshot();
+    assert.equal(snapshot.accesses.length, 3);
+});
+
+test('revocation during signature verification and attachment removal preserve enrollment tombstones', async () => {
+    const baseWire = createWire({crypto: globalThis.crypto});
+    let holdVerification = false;
+    let verificationStarted;
+    let releaseVerification;
+    const started = new Promise(resolve => { verificationStarted = resolve; });
+    const canContinue = new Promise(resolve => { releaseVerification = resolve; });
+    const wire = {
+        ...baseWire,
+        async verify(compact, publicJwk) {
+            if (holdVerification && baseWire.inspect(compact).type === 'access.enroll') {
+                holdVerification = false;
+                verificationStarted();
+                await canContinue;
+            }
+            return baseWire.verify(compact, publicJwk);
+        },
+    };
+    const f = await fixture({wire});
+    assert.equal((await f.enroll()).message.body.enrolled, true);
+
+    const delayedRequest = wire.message('access.enroll', f.context,
+        {attempt: 'delayed-old-enrollment', deskId: f.identity.deskId});
+    const delayedCompact = await wire.sign(delayedRequest, f.gate);
+    holdVerification = true;
+    const delayedReceive = f.desk.receive(delayedCompact, f.delivery);
+    await started;
+    await f.desk.removeGate(f.gate.id);
+    releaseVerification();
+    await assert.rejects(delayedReceive, /Attachment or trust changed/);
+
+    await f.desk.trustGate(f.gate.publicJwk);
+    const retry = await f.send('access.enroll',
+        {attempt: 'another-attempt-for-old-access', deskId: f.identity.deskId});
+    assert.equal(retry.message.body.enrolled, false);
+
+    await f.desk.detach(f.delivery.office);
+    assert.equal(f.desk.snapshot().accesses.length, 1);
+    assert.equal(f.desk.snapshot().accesses[0].removed, true);
+    await f.desk.attach({office: f.delivery.office, desk: f.delivery.desk, label: 'Reattached'});
+    const reattachedDelivery = {...f.delivery, communication: 'port-after-reattach'};
+    f.desk.openCommunication(reattachedDelivery);
+    const reattachedRequest = wire.message('access.enroll', f.context,
+        {attempt: 'reattached-old-access', deskId: f.identity.deskId});
+    const reattachedResult = await f.desk.receive(await wire.sign(reattachedRequest, f.gate), reattachedDelivery);
+    assert.equal((await wire.verify(reattachedResult, f.identity.publicJwk)).body.enrolled, false);
+    assert.equal(f.desk.snapshot().accesses.length, 1);
+
+    const restored = createDesk({wire, identity:f.identity, adapters:f.adapters, state:f.desk.snapshot()});
+    restored.openCommunication(reattachedDelivery);
+    const restoredResult = await restored.receive(await wire.sign(reattachedRequest, f.gate), reattachedDelivery);
+    assert.equal((await wire.verify(restoredResult, f.identity.publicJwk)).body.enrolled, false);
 });
 
 test('Desk-local argument restrictions refuse before Resource effects and preserve the channel', async () => {

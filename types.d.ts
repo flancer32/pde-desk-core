@@ -6,7 +6,9 @@ export type DeskOptions = {wire:any; identity:Identity; adapters:readonly Resour
     state?:any; save?:(state:any)=>Promise<void>; allowArguments?:(input:any)=>boolean};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
-    attach(input:{office:string;desk:string;label:string;defaultExposition?:string[]}):Promise<any>;
+    attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;defaultExposition?:string[]}):Promise<number>;
+    /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */
+    bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number):Promise<number>;
     detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey):Promise<string>; removeGate(gate:string):Promise<any>;
     setDefaultExposition(office:string,codes:string[]):Promise<any>; setPolicy(context:any,codes:string[]):Promise<any>;
     removeAccess(context:any):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
