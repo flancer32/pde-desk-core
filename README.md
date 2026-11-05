@@ -2,7 +2,7 @@
 
 Portable current PDE v3 Desk decisions, reused by Browser, Node.js and mobile applications.
 
-**Target State:** resolve Desk runtime components through their package-owned TeqFW DI namespace and inject dependencies with export-scoped `__deps__`. The current package manifest still exposes a runtime component entrypoint; consumers and tests must move to DI. Named ESM exports selected by DI and type-only package exports remain valid.
+Desk Core exposes type declarations at the package root. Resolve runtime components through the `Pde_Desk_Core_` TeqFW DI namespace; `Pde_Desk_Core_Desk__createDesk` returns the Desk factory, which then creates an instance from runtime options. Component dependencies use export-scoped `__deps__`; named ESM exports selected by DI are not package runtime entrypoints.
 
 The signing identity includes a persistent Desk UUID as `deskId`. Runtime owns key custody, storage and transport. Core owns attachments, enrollment, copied initial Policies, current local authorization, replay rejection and execution evidence. The host protects setup and administrative methods; they are not remote request handlers. Resource adapters receive only arguments and an Invocation ID.
 
