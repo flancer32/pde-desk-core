@@ -1,4 +1,3 @@
-import '@flancer32/pde-wire';
 import type {ResourceAdapter} from '@flancer32/pde-desk-api';
 export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateKey:CryptoKey};
 export type Delivery = {office:string; desk:string; communication:string};
@@ -14,8 +13,8 @@ export interface DeskService {
     removeAccess(context:any):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
     receive(compact:string,delivery:Delivery):Promise<string>;
 }
-export {createDesk} from './src/Desk.mjs';
-export default function Desk(options:{options:DeskOptions}):ReturnType<typeof import('./src/Desk.mjs').createDesk>;
+export declare function createDesk(options:{wire:any}):(options:Omit<DeskOptions,'wire'>)=>DeskService;
+export default function Desk(options:{wire:any}):(options:Omit<DeskOptions,'wire'>)=>DeskService;
 declare global {
     type Pde_Desk_Core_Options = DeskOptions;
     type Pde_Desk_Core_Identity = Identity;

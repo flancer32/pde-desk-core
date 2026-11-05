@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWire} from '@flancer32/pde-wire';
-import {createDesk} from '../../src/Desk.mjs';
+import {createWire,createDesk} from '../Runtime.mjs';
 
 async function fixture(options = {}) {
     const wire = options.wire ?? createWire({crypto: globalThis.crypto});

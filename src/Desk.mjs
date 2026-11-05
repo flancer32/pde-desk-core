@@ -19,7 +19,7 @@ const detach = value => structuredClone(value);
  * @param {Pde_Desk_Core_Save} [deps.save]
  * @param {Pde_Desk_Core_ArgumentPolicy} [deps.allowArguments]
  * @returns {Pde_Desk_Core_Service} */
-export function createDesk({wire, identity, adapters, defaultExposition = [], state = null,
+function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
     save = async () => {}, allowArguments = () => true}) {
     if (!identifier(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
@@ -273,8 +273,8 @@ export function createDesk({wire, identity, adapters, defaultExposition = [], st
     });
 }
 
-/** @param {object} deps
- * @param {Pde_Desk_Core_Options} deps.options
- * @returns {Pde_Desk_Core_Service} */
-export default function Desk({options}) {return createDesk(options);}
-export const __deps__ = Object.freeze({default:Object.freeze({options:'Pde_Desk_Core_Api_Options$'}), createDesk:Object.freeze({wire:'Pde_Wire_Wire$', identity:'Pde_Desk_Core_Api_Identity', adapters:'Pde_Desk_Core_Api_Adapters'})});
+/** @param {object} deps @param {Pde_Wire_Service} deps.wire @returns {Pde_Desk_Core_CreateDesk} */
+export function createDesk({wire}) {return options => createDeskRuntime({...options,wire});}
+/** @param {object} deps @param {Pde_Wire_Service} deps.wire @returns {Pde_Desk_Core_CreateDesk} */
+export default function Desk({wire}) {return options => createDeskRuntime({...options,wire});}
+export const __deps__ = Object.freeze({default:Object.freeze({wire:'Pde_Wire_Wire$'}), createDesk:Object.freeze({wire:'Pde_Wire_Wire$'})});
