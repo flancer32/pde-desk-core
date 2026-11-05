@@ -1,7 +1,8 @@
 # Desk Core Architecture
 
 - Path: `ctx/docs/architecture/overview.md`
-- Changed: `20261031`
+- Template Version: `20260702`
+- Changed: `20261105`
 
 `src/Desk.mjs` is the single authored behavior owner. `createDesk` accepts injected Wire, persistent identity, ResourceAdapters, initial Default Exposition, committed state/save capability and optional local argument predicate. The default TeqFW factory selects the same behavior through the host's Options contract. No DOM, IndexedDB, Node transport, mobile lifecycle or clock implementation enters Core. Identity has independent `deskId` UUID and signing key identity.
 
@@ -12,3 +13,7 @@ Each Gate/account/access/Office enrollment copies that attachment's Default Expo
 Removing Gate trust marks every enrollment under that Gate removed in the same serialized state commit. Re-trusting the same key does not clear these tombstones, and replaying the old enrollment message returns a refused result instead of its cached earlier success. Detaching an Office also retains its removed enrollment identities, so reattachment cannot reactivate them. Receive captures the current immutable state before asynchronous signature verification and rejects if a state commit changes it; enrollment checks the same state again inside the serialized commit. Invocation rechecks state, channel, trust, enrollment and Policy immediately before executor initiation.
 
 This Core does not implement the full canonical Consumer Access activation protocol: `access.enroll` creates a local record when received from a trusted Gate and the attachment is applicable. Pending identity activation across every selected Desk and Person approval belong to surrounding Gate/Office flows and are not verified by this package.
+
+## Architecture Boundary and Navigation
+
+Architecture realizes the [product scope](../product/overview.md) without redefining it. Read [integration](integration.md) for contracts and ownership and [decisions](decisions.md) for durable choices and tradeoffs; [environment](../environment/overview.md) and [code](../code/overview.md) refine execution and implementation. Human direction and agent refinement use these documented boundaries. Surface product gaps and architectural drift instead of inventing product meaning.

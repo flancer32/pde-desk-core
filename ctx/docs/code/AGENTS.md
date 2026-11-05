@@ -1,8 +1,8 @@
 # Code Documentation
 
 - Path: `ctx/docs/code/AGENTS.md`
-- Template Version: `20260702`
-- Changed: `20261021`
+- Template Version: `20260708`
+- Changed: `20261105`
 
 ## Purpose
 
