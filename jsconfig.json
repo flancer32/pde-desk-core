@@ -17,8 +17,12 @@
     "src",
     "test",
     "types.d.ts",
-    "node_modules/@flancer32",
-    "node_modules/@teqfw",
+    "node_modules/@flancer32/pde-desk-api/src",
+    "node_modules/@flancer32/pde-desk-api/types.d.ts",
+    "node_modules/@flancer32/pde-wire/src",
+    "node_modules/@flancer32/pde-wire/types.d.ts",
+    "node_modules/@teqfw/di/src",
+    "node_modules/@teqfw/di/types.d.ts",
     "lib"
   ]
 }
