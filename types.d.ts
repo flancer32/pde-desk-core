@@ -4,12 +4,13 @@ export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateK
 export type Delivery = {office:string; desk:string; communication:string};
 export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
     state?:any; save?:(state:any)=>Promise<void>; allowArguments?:(input:any)=>boolean};
+export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
     attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;defaultExposition?:string[]}):Promise<number>;
     /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */
     bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number):Promise<number>;
-    detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey):Promise<string>; removeGate(gate:string):Promise<any>;
+    detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey,options?:GateTrustOptions):Promise<string>; removeGate(gate:string):Promise<any>;
     setDefaultExposition(office:string,codes:string[]):Promise<any>; setPolicy(context:any,codes:string[]):Promise<any>;
     removeAccess(context:any):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
     receive(compact:string,delivery:Delivery):Promise<string>;
@@ -20,6 +21,7 @@ declare global {
     type Pde_Desk_Core_Options = DeskOptions;
     type Pde_Desk_Core_CreateDesk = (options:Omit<DeskOptions,'wire'>)=>DeskService;
     type Pde_Desk_Core_Identity = Identity;
+    type Pde_Desk_Core_GateTrustOptions = GateTrustOptions;
     type Pde_Desk_Core_Codes = string[];
     type Pde_Desk_Core_Delivery = Delivery;
     type Pde_Desk_Core_Adapters = readonly ResourceAdapter[];

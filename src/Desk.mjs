@@ -39,7 +39,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             value.some(code => !operations.has(code))) throw Error('Invalid local Policy');
         return [...value].sort();
     };
-    let current = state === null ? {version: 3, deskId: identity.deskId, attachments: [], gates: [], accesses: []} : detach(state);
+    let current = state === null ? {version: 3, deskId: identity.deskId, attachments: [], gates: [], gateOrigins: [], accesses: []} : detach(state);
     if (current.version !== 3 || current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'accesses'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
     if (current.attachmentRevision === undefined) current.attachmentRevision = 0;
@@ -60,6 +60,18 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         new Set(current.accesses.map(keyOf)).size !== current.accesses.length) throw Error('Duplicate Desk state');
     for (const gate of current.gates) if (!identifier(gate.gate) || gate.publicJwk?.crv !== 'Ed25519' ||
         gate.publicJwk?.kty !== 'OKP' || typeof gate.publicJwk.x !== 'string') throw Error('Invalid trusted Gate');
+    if (current.gateOrigins !== undefined) {
+        if (!Array.isArray(current.gateOrigins)) throw Error('Invalid Gate origin mappings');
+        const mappedOrigins = new Set();
+        for (const mapping of current.gateOrigins) {
+            let url;
+            try {url = new URL(mapping.origin);} catch {throw Error('Invalid Gate origin mapping');}
+            if (url.protocol !== 'https:' || url.origin !== mapping.origin || url.pathname !== '/' || url.search || url.hash ||
+                !identifier(mapping.gate) || !current.gates.some(gate => gate.gate === mapping.gate) || mappedOrigins.has(mapping.origin))
+                throw Error('Invalid Gate origin mapping');
+            mappedOrigins.add(mapping.origin);
+        }
+    }
     for (const access of current.accesses) {
         if (!['gate','account','consumerAccess','office','desk','attempt'].every(name => identifier(access[name])) ||
             typeof access.removed !== 'boolean' || !access.removed && !current.attachments.some(a => a.office === access.office && a.desk === access.desk))
@@ -206,16 +218,39 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 for (const access of next.accesses) if (access.office === office) access.removed = true;
             });
         },
-        async trustGate(publicJwk) {
+        /** @param {JsonWebKey} publicJwk @param {Pde_Desk_Core_GateTrustOptions} [options] @returns {Promise<string>} */
+        async trustGate(publicJwk, options = undefined) {
             const gate = await wire.thumbprint(publicJwk);
+            const origin = options?.origin;
+            const expectedAttachment = options?.expectedAttachment;
+            if (origin !== undefined) {
+                let url;
+                try {url = new URL(origin);} catch {throw Error('Invalid Gate origin');}
+                if (url.protocol !== 'https:' || url.origin !== origin || url.pathname !== '/' || url.search || url.hash)
+                    throw Error('Invalid Gate origin');
+            }
+            if (expectedAttachment !== undefined && (!identifier(expectedAttachment?.office) || !route(expectedAttachment?.desk) ||
+                !Number.isSafeInteger(expectedAttachment?.relationshipRevision) || expectedAttachment.relationshipRevision < 0))
+                throw Error('Invalid expected Desk attachment');
             await commit(next => {
+                if (expectedAttachment && !next.attachments.some(record => record.office === expectedAttachment.office &&
+                    record.desk === expectedAttachment.desk && record.relationshipRevision === expectedAttachment.relationshipRevision))
+                    throw Error('Desk attachment changed');
+                if (origin !== undefined) {
+                    next.gateOrigins ??= [];
+                    const mapped = next.gateOrigins.find(record => record.origin === origin);
+                    if (mapped && mapped.gate !== gate) throw Error('Gate origin identity changed');
+                }
                 const existing = next.gates.find(g => g.gate === gate);
                 if (!existing) next.gates.push({gate, publicJwk: detach(publicJwk)});
+                if (origin !== undefined && !next.gateOrigins.some(record => record.origin === origin))
+                    next.gateOrigins.push({origin,gate});
             });
             return gate;
         },
         async removeGate(gate) {return commit(next => {
             next.gates = next.gates.filter(g => g.gate !== gate);
+            if (next.gateOrigins) next.gateOrigins = next.gateOrigins.filter(record => record.gate !== gate);
             // A later trust of this key must not restore Consumer Access enrolled under it.
             for (const access of next.accesses) if (access.gate === gate) access.removed = true;
         });},

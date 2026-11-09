@@ -44,6 +44,39 @@ test('current Desk enrollment, live Discovery and signed Invocation use local au
     assert.equal(f.executions,1);
 });
 
+test('Gate origin trust commits the key and immutable origin mapping atomically',async()=>{
+    let persisted;
+    const f=await fixture({save:async state=>{persisted=structuredClone(state);}}),
+        attachment=f.desk.snapshot().attachments[0], origin='https://gate.example';
+    await f.enroll();
+    await f.desk.trustGate(f.gate.publicJwk,{origin,expectedAttachment:{office:attachment.office,desk:attachment.desk,
+        relationshipRevision:attachment.relationshipRevision}});
+    assert.deepEqual(f.desk.snapshot().gateOrigins,[{origin,gate:f.gate.id}]);
+    assert.deepEqual(persisted.gateOrigins,[{origin,gate:f.gate.id}]);
+    const other=await f.wire.createIdentity();
+    await assert.rejects(f.desk.trustGate(other.publicJwk,{origin}),/Gate origin identity changed/);
+    await f.desk.removeGate(f.gate.id);
+    assert.deepEqual(f.desk.snapshot().gateOrigins,[]);
+    assert.equal(f.desk.snapshot().accesses.find(access=>access.gate===f.gate.id)?.removed,true);
+    const restored=createDesk({wire:f.wire,identity:f.identity,adapters:f.adapters,state:f.desk.snapshot()});
+    assert.deepEqual(restored.snapshot().gateOrigins,[]);
+});
+
+test('Gate origin trust rejects stale attachments and does not publish after failed save',async()=>{
+    let rejectSaves=false;
+    const f=await fixture({save:async()=>{if (rejectSaves) throw Error('save failed');}}),
+        attachment=f.desk.snapshot().attachments[0], expectedAttachment={office:attachment.office,desk:attachment.desk,
+            relationshipRevision:attachment.relationshipRevision};
+    await f.desk.detach(attachment.office);
+    await assert.rejects(f.desk.trustGate(f.gate.publicJwk,{origin:'https://gate.example',expectedAttachment}),/Desk attachment changed/);
+    await f.desk.attach({office:'office-two',desk:'echo',label:'Echo'});
+    const other=await f.wire.createIdentity();
+    rejectSaves=true;
+    await assert.rejects(f.desk.trustGate(other.publicJwk,{origin:'https://gate.example'}),/save failed/);
+    assert.equal(f.desk.snapshot().gates.some(gate=>gate.gate===other.id),false);
+    assert.deepEqual(f.desk.snapshot().gateOrigins,[]);
+});
+
 test('authenticated Office key binding survives reload and cannot silently replace an existing pin', async () => {
     let persisted;
     const f = await fixture({save:async state=>{persisted=structuredClone(state);}});
