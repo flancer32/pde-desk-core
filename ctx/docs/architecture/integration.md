@@ -2,7 +2,7 @@
 
 - Path: `ctx/docs/architecture/integration.md`
 - Template Version: `20260605`
-- Changed: `20261105`
+- Changed: `20261111`
 
 Desk Core is resolved through its owning DI namespace; type declarations describe Options, Identity, Delivery and DeskService. Resource adapters consume only `pde-desk-api`. Wire supplies current message validation, JWS signing/verification and thumbprints. `attach` accepts an optional Office public-key pin; `bindOfficeKey` binds the first approved key to a legacy attachment and refuses key replacement. The browser runtime must complete the authenticated establishment flow before calling `openCommunication({office,desk,communication})`; Core checks that an attachment and matching live channel exist, but the browser proof exchange is owned by the application. Delivery never creates or replaces a relationship. `receive` returns original Desk-signed responses. No endpoint imports Gate or Office implementation code.
 
@@ -19,4 +19,4 @@ Record new architectural integrations explicitly before implementation and prese
 
 ## Target Gate origin association
 
-Implement the `gateOrigins` version-3 extension and atomic `trustGate(publicJwk, {origin})` / `removeGate(gate)` semantics specified in the [standalone protocol](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/protocols/desk-standalone-trust.md#evidence-and-trust). Keep existing one-argument callers functional; old state without the property reads as no mappings, without inferring origin. Validate exact HTTPS origins, unique mapping keys and referenced Gate identities on load; reject malformed state. The serialized save includes the key, mapping, removal and Access tombstones as applicable; rejected save leaves the published state unchanged. This is a target, not an existing capability.
+The version-3 `gateOrigins` state and `trustGate(publicJwk, {origin})` / `removeGate(gate)` behavior are implemented in Core: origin mapping and trust changes use its serialized commit. Old state without mappings remains valid without inferring origins; loading validates exact HTTPS origins, unique mappings and referenced Gate identities. One-argument trust remains supported. Key and mapping changes, removal and Access tombstones are serialized together; failed saves do not publish partial state. The browser host supplies verified evidence and Person approval; Core's capability alone does not implement or qualify the browser trust journey. See the [standalone protocol](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/protocols/desk-standalone-trust.md#evidence-and-trust).
