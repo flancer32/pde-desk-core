@@ -2,7 +2,7 @@
 
 - Path: `ctx/docs/architecture/overview.md`
 - Template Version: `20260702`
-- Changed: `20261105`
+- Changed: `20261111`
 
 `src/Desk.mjs` is the single authored behavior owner. `createDesk` accepts injected Wire, persistent identity, ResourceAdapters, initial Default Exposition, committed state/save capability and optional local argument predicate. The default TeqFW factory selects the same behavior through the host's Options contract. No DOM, IndexedDB, Node transport, mobile lifecycle or clock implementation enters Core. Identity has independent `deskId` UUID and signing key identity.
 
@@ -17,3 +17,7 @@ This Core does not implement the full canonical Consumer Access activation proto
 ## Architecture Boundary and Navigation
 
 Architecture realizes the [product scope](../product/overview.md) without redefining it. Read [integration](integration.md) for contracts and ownership and [decisions](decisions.md) for durable choices and tradeoffs; [environment](../environment/overview.md) and [code](../code/overview.md) refine execution and implementation. Human direction and agent refinement use these documented boundaries. Surface product gaps and architectural drift instead of inventing product meaning.
+
+## Core in the Desk lifecycle
+
+The host initializes the Desk's installation, persistent state, Core and available Resource adapters before administration, attachment or Consumer activity. Core initialization is not Resource configuration, an active Office channel, a Gate connection or Consumer authorization. An initialized Desk may have no relationships; persisted attachments and trust are durable state distinct from live authenticated channels. Authorized execution still requires the applicable authenticated relationships, enrollment and current Policy checks. Resource configuration and failure remain Resource-owned and must not invalidate unrelated Core identity, authority state or channels where feasible. The [canonical Desk lifecycle](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/components/desk.md#initialization-and-independent-activities) governs the full host lifecycle; this package alone does not implement it.
