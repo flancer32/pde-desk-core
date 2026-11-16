@@ -3,7 +3,7 @@ import '@flancer32/pde-wire';
 export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateKey:CryptoKey};
 export type Delivery = {office:string; desk:string; communication:string};
 export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
-    state?:any; save?:(state:any)=>Promise<void>; allowArguments?:(input:any)=>boolean};
+    state?:any; save?:(state:any)=>Promise<void>};
 export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
@@ -26,7 +26,6 @@ declare global {
     type Pde_Desk_Core_Delivery = Delivery;
     type Pde_Desk_Core_Adapters = readonly ResourceAdapter[];
     type Pde_Desk_Core_Save = (state:any)=>Promise<void>;
-    type Pde_Desk_Core_ArgumentPolicy = (input:any)=>boolean;
     type Pde_Desk_Core_Action = (state:any)=>any;
     type Pde_Desk_Core_Channel = {communication:string; desk:string; seen:Map<string,{compact:string;result:Promise<string>}>};
     type Pde_Desk_Core_Service = DeskService;

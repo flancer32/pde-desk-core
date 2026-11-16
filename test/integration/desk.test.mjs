@@ -2,14 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWire,createDesk} from '../Runtime.mjs';
 
+/** @param {any} options */
 async function fixture(options = {}) {
-    const wire = options.wire ?? createWire({crypto: globalThis.crypto});
+    const originalWire = options.wire ?? createWire({crypto: globalThis.crypto});
+    const wire = options.onVerified ? {
+        ...originalWire,
+        verify: /** @param {any[]} args */ async (...args) => {
+            const message = await originalWire.verify(...args);
+            options.onVerified(message);
+            return message;
+        },
+    } : originalWire;
     const gate = await wire.createIdentity();
     const identity = {...await wire.createIdentity(), deskId: crypto.randomUUID()};
     let executions = 0;
+    /** @type {Pde_Desk_Api_ExecutionContext | undefined} */
+    let executionContext;
     const definition = {format:'urn:pde:definition:json-schema:1', document:{description:'Echo',inputSchema:{type:'object'}}};
-    const adapters = [{operations:[{code:'call',definition,execute(args) {
-        executions++; return {outcome:'execution-success',data:args,evidence:{origin:'desk',effects:'none',reason:'Echo complete'}};
+    const adapters = [{operations:[{code:'call',definition,execute(/** @type {Pde_Desk_Api_JsonValue} */ args,
+        /** @type {Pde_Desk_Api_ExecutionContext} */ context) {
+        executions++; executionContext = context;
+        if (options.execute) return options.execute(args, context);
+        return {outcome:'execution-success',data:args,evidence:{origin:'desk',effects:'none',reason:'Echo complete'}};
     }}]}];
     const desk = createDesk({wire,identity,adapters,defaultExposition:['call'],...options});
     await desk.attach({office:'office-one',desk:'echo',label:'Echo'});
@@ -26,7 +40,8 @@ async function fixture(options = {}) {
     };
     const enroll = () => send('access.enroll',{attempt:'enrollment-one',deskId:identity.deskId});
     const invoke = () => send('invocation.request',{invocation:crypto.randomUUID(),operation:'call',arguments:{text:'hello'}});
-    return {wire,gate,identity,desk,delivery,context,send,enroll,invoke,adapters,get executions(){return executions;}};
+    return {wire,gate,identity,desk,delivery,context,send,enroll,invoke,adapters,get executions(){return executions;},
+        get executionContext(){return executionContext;}};
 }
 
 test('current Desk enrollment, live Discovery and signed Invocation use local authority', async () => {
@@ -39,6 +54,10 @@ test('current Desk enrollment, live Discovery and signed Invocation use local au
     assert.equal(execution.message.body.outcome,'success');
     assert.deepEqual(execution.message.body.result,{text:'hello'});
     assert.equal(f.executions,1);
+    assert.deepEqual(f.executionContext,{invocationId:execution.request.body.invocation,consumer:{gateId:f.gate.id,
+        accountId:'account-one',consumerAccessId:'access-one'}});
+    assert.equal(Object.isFrozen(f.executionContext),true);
+    assert.equal(Object.isFrozen(f.executionContext.consumer),true);
     await f.desk.setPolicy(f.context,[]);
     assert.equal((await f.invoke()).message.body.outcome,'not_executed');
     assert.equal(f.executions,1);
@@ -137,16 +156,15 @@ test('removing Gate trust tombstones its enrollments and reapproval cannot resto
     const savingCanFinish = new Promise(resolve => { releaseSave = resolve; });
     const reachedRace = new Promise(resolve => { reachedRaceAuthorization = resolve; });
     const f = await fixture({
+        onVerified: (/** @type {any} */ message) => {
+            if (message.type === 'invocation.request' && message.body.arguments?.marker === 'race') reachedRaceAuthorization();
+        },
         save: async () => {
             if (holdSave) {
                 holdSave = false;
                 saveStarted();
                 await savingCanFinish;
             }
-        },
-        allowArguments: ({arguments: args}) => {
-            if (args.marker === 'race') reachedRaceAuthorization();
-            return true;
         },
     });
     const originalEnrollment = await f.enroll();
@@ -169,6 +187,9 @@ test('removing Gate trust tombstones its enrollments and reapproval cannot resto
         invocation: crypto.randomUUID(), operation: 'call', arguments: {marker: 'race'},
     });
     await reachedRace;
+    // Drain the receive continuation: it performs the initial Policy check and
+    // reaches its wait for the held serialized write before revocation resumes.
+    await new Promise(resolve => setImmediate(resolve));
     releaseSave();
     await removing;
     assert.equal((await racingRequest).message.body.outcome, 'not_executed');
@@ -260,12 +281,36 @@ test('revocation during signature verification and attachment removal preserve e
     assert.equal((await wire.verify(restoredResult, f.identity.publicJwk)).body.enrolled, false);
 });
 
-test('Desk-local argument restrictions refuse before Resource effects and preserve the channel', async () => {
-    const f = await fixture({allowArguments:({arguments:args})=>args.text === 'permitted'}); await f.enroll();
-    assert.equal((await f.invoke()).message.body.outcome,'not_executed');
-    assert.equal(f.executions,0);
-    const accepted = await f.send('invocation.request',{invocation:crypto.randomUUID(),operation:'call',arguments:{text:'permitted'}});
-    assert.equal(accepted.message.body.outcome,'success');
+test('verified immutable Consumer Access identity is separate from Resource arguments', async () => {
+    const f = await fixture(); await f.enroll();
+    const invocation = crypto.randomUUID();
+    const result = await f.send('invocation.request',{invocation,operation:'call',arguments:{text:'hello',consumer:{
+        gateId:'spoofed-gate',accountId:'spoofed-account',consumerAccessId:'spoofed-access'}}});
+    assert.equal(result.message.body.outcome,'success');
+    assert.deepEqual(f.executionContext,{invocationId:invocation,consumer:{gateId:f.gate.id,accountId:'account-one',
+        consumerAccessId:'access-one'}});
+    assert.equal(Object.isFrozen(f.executionContext),true);
+    assert.equal(Object.isFrozen(f.executionContext.consumer),true);
+    assert.deepEqual(result.message.body.result.consumer,{gateId:'spoofed-gate',accountId:'spoofed-account',
+        consumerAccessId:'spoofed-access'});
+});
+
+test('Resource target policy can refuse before effects and preserve the channel', async () => {
+    let effects = 0;
+    const f = await fixture({execute(/** @type {any} */ args) {
+        if (args.target === 'restricted') return {outcome:'not-executed',evidence:{origin:'desk',effects:'none',
+            reason:'Resource policy refused this target'}};
+        effects++;
+        return {outcome:'execution-success',data:args,evidence:{origin:'desk',effects:'confirmed',reason:'Target updated'}};
+    }});
+    await f.enroll();
+    const denied = await f.send('invocation.request',{invocation:crypto.randomUUID(),operation:'call',arguments:{target:'restricted'}});
+    assert.equal(denied.message.body.outcome,'not_executed');
+    assert.equal(denied.message.body.reason,'Resource policy refused this target');
+    assert.equal(effects,0);
+    const allowed = await f.send('invocation.request',{invocation:crypto.randomUUID(),operation:'call',arguments:{target:'permitted'}});
+    assert.equal(allowed.message.body.outcome,'success');
+    assert.equal(effects,1);
 });
 
 test('state reload retains independent attachments, trust and policies without live channels', async () => {

@@ -17,10 +17,9 @@ const detach = value => structuredClone(value);
  * @param {Pde_Desk_Core_Codes} [deps.defaultExposition]
  * @param {any} [deps.state]
  * @param {Pde_Desk_Core_Save} [deps.save]
- * @param {Pde_Desk_Core_ArgumentPolicy} [deps.allowArguments]
  * @returns {Pde_Desk_Core_Service} */
 function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
-    save = async () => {}, allowArguments = () => true}) {
+    save = async () => {}}) {
     if (!identifier(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
         identity.publicJwk.d !== undefined || !wire) throw Error('Invalid Desk capabilities');
@@ -104,10 +103,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         return channel;
     };
     /** @param {Pde_Wire_Message} message @param {string} operation @returns {boolean} */
-    const allowed = (message, operation) => {
+    const policyAllows = (message, operation) => {
         const access = current.accesses.find((/** @type {any} */ a) => keyOf(a) === keyOf(message.context));
-        return access && !access.removed && access.desk === message.context.desk && access.policy.includes(operation) &&
-            allowArguments({context: detach(message.context), operation, arguments: detach(message.body.arguments)}) === true;
+        return access && !access.removed && access.desk === message.context.desk && access.policy.includes(operation);
     };
     /** @param {Pde_Wire_Message} request @param {string} type @param {any} body @returns {Promise<string>} */
     const response = (request, type, body) => wire.sign(wire.message(type, request.context, body, request.id), identity);
@@ -147,16 +145,18 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         if (invocations.size >= 4096) throw Error('Desk replay capacity exhausted');
         invocations.add(invocation);
         const operation = operations.get(request.body.operation);
-        if (!operation || !allowed(request, operation.code)) return refused(request, 'Desk Policy refused the Operation or arguments');
+        if (!operation || !policyAllows(request, operation.code)) return refused(request, 'Desk Policy refused the Operation');
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
         await writing;
         channelAt(delivery);
         if (current !== verifiedState || channels.get(delivery.office) !== channel || !current.gates.some((/** @type {any} */ g) => g.gate === c.gate) ||
-            !allowed(request, operation.code)) return refused(request, 'Desk authority changed before execution');
+            !policyAllows(request, operation.code)) return refused(request, 'Desk authority changed before execution');
         let execution;
         try {
             // No asynchronous gap between the final local Policy decision and Resource initiation.
-            const returned = await operation.execute(detach(request.body.arguments), {invocationId: request.body.invocation});
+            const consumer = Object.freeze({gateId: c.gate, accountId: c.account, consumerAccessId: c.consumerAccess});
+            const executionContext = Object.freeze({invocationId: request.body.invocation, consumer});
+            const returned = await operation.execute(detach(request.body.arguments), executionContext);
             const report = returned?.evidence;
             if (!['execution-success', 'execution-error', 'not-executed', 'unknown-outcome'].includes(returned?.outcome) ||
                 !report || !['desk','resource','unknown'].includes(report.origin) || typeof report.reason !== 'string' || !report.reason.trim() ||
