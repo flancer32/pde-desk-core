@@ -63,6 +63,20 @@ test('current Desk enrollment, live Discovery and signed Invocation use local au
     assert.equal(f.executions,1);
 });
 
+test('unenrolled and untrusted Consumer Access never reaches Resource execution', async () => {
+    const f = await fixture();
+    const unenrolled = await f.invoke();
+    assert.equal(unenrolled.message.body.outcome,'not_executed');
+    assert.equal(f.executions,0);
+
+    const untrustedGate = await f.wire.createIdentity();
+    const context = {...f.context,gate:untrustedGate.id};
+    const request = f.wire.message('invocation.request',context,
+        {invocation:crypto.randomUUID(),operation:'call',arguments:{text:'must not execute'}});
+    await assert.rejects(f.desk.receive(await f.wire.sign(request,untrustedGate),f.delivery),/Untrusted Gate/);
+    assert.equal(f.executions,0);
+});
+
 test('Gate origin trust commits the key and immutable origin mapping atomically',async()=>{
     let persisted;
     const f=await fixture({save:async state=>{persisted=structuredClone(state);}}),
