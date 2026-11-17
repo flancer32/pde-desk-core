@@ -175,6 +175,14 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     return Object.freeze({
         deskId: identity.deskId, publicJwk: identity.publicJwk,
         snapshot() {return detach(current);},
+        listAccessPolicies() {
+            return current.accesses.filter((/** @type {any} */ access) => !access.removed).map((/** @type {any} */ access) => {
+                const attachment = current.attachments.find((/** @type {any} */ a) => a.office === access.office && a.desk === access.desk);
+                return {context:{deskId:identity.deskId, gate:access.gate, account:access.account,
+                    consumerAccess:access.consumerAccess, office:access.office, desk:access.desk},
+                officeLabel:attachment.label, enrollmentStatus:'enrolled', gateOAuthStatus:'unknown', policy:[...access.policy]};
+            });
+        },
         /** @param {any} input */
         async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, defaultExposition: exposition = initial}) {
             if (!identifier(office) || !route(desk) || !identifier(label)) throw Error('Invalid attachment');
@@ -274,6 +282,23 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 const access = next.accesses.find((/** @type {any} */ a) => keyOf(a) === keyOf(context));
                 if (!access || access.removed) throw Error('Unknown Consumer Access');
                 access.policy = policy;
+            });
+        },
+        /** @param {Pde_Desk_Core_PolicyContext} context @param {Pde_Desk_Core_Codes} expected @param {Pde_Desk_Core_Codes} value */
+        async updateAccessPolicy(context, expected, value) {
+            const target = {...context};
+            const previous = codes(expected);
+            const policy = codes(value);
+            return commit(next => {
+                const access = next.accesses.find((/** @type {any} */ a) => keyOf(a) === keyOf(target));
+                if (target.deskId !== identity.deskId || !access || access.removed || access.desk !== target.desk ||
+                    !next.attachments.some((/** @type {any} */ a) => a.office === target.office && a.desk === target.desk) ||
+                    !next.gates.some((/** @type {any} */ gate) => gate.gate === target.gate))
+                    throw Error('Unknown or inactive Consumer Access');
+                if (access.policy.length !== previous.length || access.policy.some((/** @type {string} */ code, /** @type {number} */ i) => code !== previous[i]))
+                    throw Error('Consumer Access Policy changed');
+                access.policy = policy;
+                return [...policy];
             });
         },
         /** @param {any} context */

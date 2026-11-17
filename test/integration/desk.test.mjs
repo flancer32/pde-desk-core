@@ -337,3 +337,61 @@ test('state reload retains independent attachments, trust and policies without l
     assert.throws(()=>createDesk({wire:f.wire,identity:f.identity,adapters:[],state:{version:1}}));
     assert.equal(f.desk.snapshot().accesses.length,1);
 });
+
+test('bounded enrollment Policies are isolated, conditional and applied to Discovery and Invocation', async () => {
+    let persisted;
+    let failSave = false;
+    const f = await fixture({save:async (/** @type {any} */ state)=>{
+        if (failSave) throw Error('save failed');
+        persisted = structuredClone(state);
+    }});
+    await f.enroll();
+    const second = {...f.context, consumerAccess:'access-two'};
+    await f.send('access.enroll',{attempt:'enrollment-two',deskId:f.identity.deskId},second);
+    const [first, other] = f.desk.listAccessPolicies();
+    assert.deepEqual(first, {context:{...f.context,deskId:f.identity.deskId},officeLabel:'Echo',
+        enrollmentStatus:'enrolled',gateOAuthStatus:'unknown',policy:['call']});
+    assert.equal(other.context.consumerAccess,'access-two');
+    first.policy.push('tampering');
+    first.context.office = 'tampering';
+    const selected = f.desk.listAccessPolicies()[0];
+    assert.deepEqual(selected.policy,['call']);
+    assert.equal(selected.context.office,'office-one');
+
+    const saved = await f.desk.updateAccessPolicy(selected.context,selected.policy,[]);
+    saved.push('tampering');
+    assert.deepEqual(saved,['tampering']);
+    assert.deepEqual(f.desk.listAccessPolicies().map((/** @type {any} */ a)=>a.policy),[[],['call']]);
+    const {desk:ignored,...firstDiscovery} = f.context;
+    const {desk:ignoredSecond,...secondDiscovery} = second;
+    assert.deepEqual((await f.send('discovery.request',{},/** @type {any} */ (firstDiscovery))).message.body.operations,[]);
+    assert.equal((await f.invoke()).message.body.outcome,'not_executed');
+    assert.deepEqual((await f.send('discovery.request',{},/** @type {any} */ (secondDiscovery))).message.body.operations.map((/** @type {any} */ o)=>o.code),['call']);
+    assert.equal((await f.send('invocation.request',{invocation:crypto.randomUUID(),operation:'call',arguments:{}},second)).message.body.outcome,'success');
+    await assert.rejects(f.desk.updateAccessPolicy(selected.context,['call'],['call']),/Policy changed/);
+    await assert.rejects(f.desk.updateAccessPolicy({...selected.context,deskId:'wrong'},[],['call']),/inactive Consumer Access/);
+    await assert.rejects(f.desk.updateAccessPolicy({...selected.context,desk:'wrong'},[],['call']),/inactive Consumer Access/);
+    await assert.rejects(f.desk.updateAccessPolicy({...selected.context,office:'wrong'},[],['call']),/inactive Consumer Access/);
+    await assert.rejects(f.desk.updateAccessPolicy({...selected.context,consumerAccess:'wrong'},[],['call']),/inactive Consumer Access/);
+    await assert.rejects(f.desk.updateAccessPolicy(selected.context,[],['unknown']),/Invalid local Policy/);
+    failSave = true;
+    await assert.rejects(f.desk.updateAccessPolicy(selected.context,[],['call']),/save failed/);
+    assert.deepEqual(f.desk.listAccessPolicies()[0].policy,[]);
+    failSave = false;
+    const restored = createDesk({wire:f.wire,identity:f.identity,adapters:f.adapters,state:persisted});
+    assert.deepEqual(restored.listAccessPolicies(),f.desk.listAccessPolicies());
+    await f.desk.removeAccess(f.context);
+    assert.equal(f.desk.listAccessPolicies().length,1);
+    await assert.rejects(f.desk.updateAccessPolicy(selected.context,[],['call']),/inactive Consumer Access/);
+});
+
+test('concurrent Policy decisions compare against the committed state', async () => {
+    const f = await fixture();
+    await f.enroll();
+    const {context,policy} = f.desk.listAccessPolicies()[0];
+    const first = f.desk.updateAccessPolicy(context,policy,[]);
+    const stale = f.desk.updateAccessPolicy(context,policy,['call']);
+    assert.deepEqual(await first,[]);
+    await assert.rejects(stale,/Policy changed/);
+    assert.deepEqual(f.desk.listAccessPolicies()[0].policy,[]);
+});

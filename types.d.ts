@@ -5,6 +5,10 @@ export type Delivery = {office:string; desk:string; communication:string};
 export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
     state?:any; save?:(state:any)=>Promise<void>};
 export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
+/** Local enrollment is not evidence that Gate OAuth is active. */
+export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumerAccess:string};
+export type AccessPolicy = {context:PolicyContext; officeLabel:string; enrollmentStatus:'enrolled';
+    gateOAuthStatus:'unknown'; policy:string[]};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
     attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;defaultExposition?:string[]}):Promise<number>;
@@ -12,6 +16,10 @@ export interface DeskService {
     bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number):Promise<number>;
     detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey,options?:GateTrustOptions):Promise<string>; removeGate(gate:string):Promise<any>;
     setDefaultExposition(office:string,codes:string[]):Promise<any>; setPolicy(context:any,codes:string[]):Promise<any>;
+    /** Detached local enrollments; does not establish Gate OAuth activity or confer authority. */
+    listAccessPolicies():AccessPolicy[];
+    /** Save only if the selected enrollment still has the expected effective Policy. */
+    updateAccessPolicy(context:PolicyContext,expected:string[],codes:string[]):Promise<string[]>;
     removeAccess(context:any):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
     receive(compact:string,delivery:Delivery):Promise<string>;
 }
@@ -22,6 +30,7 @@ declare global {
     type Pde_Desk_Core_CreateDesk = (options:Omit<DeskOptions,'wire'>)=>DeskService;
     type Pde_Desk_Core_Identity = Identity;
     type Pde_Desk_Core_GateTrustOptions = GateTrustOptions;
+    type Pde_Desk_Core_PolicyContext = PolicyContext;
     type Pde_Desk_Core_Codes = string[];
     type Pde_Desk_Core_Delivery = Delivery;
     type Pde_Desk_Core_Adapters = readonly ResourceAdapter[];
