@@ -12,6 +12,8 @@ Each Gate/Account/Consumer/Office/Desk enrollment initializes a new Policy from 
 
 Gate trust removal or Office detachment prevents new local execution and cannot let a later reattachment inherit unrelated authority. Desk validates signature, context, trust, attachment, replay and current Policy before Resource initiation. It supplies the executor a frozen Invocation ID and authenticated `gateId`, `accountId` and `consumerId`; Resource-specific policy remains with the adapter. Removing a Consumer at Gate physically deletes Gate authority; Desk receives a signed deletion notice or on reconnect reconciles against an authenticated complete Consumer inventory scoped to the trusted Gate/Account/attachment. Partial inventories and missing Gate Permissions cannot justify Policy cleanup. New enrollment racing with reconciliation is protected by the canonical Wire candidate-set and commit-confirming refresh rules.
 
+Desk persists its installation UUID independently of any storage identity. The Policy association uses authenticated external Gate, Account and Consumer identifiers plus the local Office/Desk attachment scope. There is no Gate FK in the Desk store and no public Policy UUID requirement. A host introducing local surrogate entities follows the [PDE storage identity contract](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/contracts/identity-topology.md#storage-identity).
+
 The target requires coordinated Wire v4, Policy synchronization and cleanup; current runtime behavior is not evidence of target implementation. Gate owns Consent finalization and shared authorization coordination; Desk owns local Policy and execution.
 
 ## Architecture Boundary and Navigation
