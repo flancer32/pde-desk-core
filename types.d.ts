@@ -6,8 +6,8 @@ export type DeskOptions = {wire:any; identity:Identity; adapters:readonly Resour
     state?:any; save?:(state:any)=>Promise<void>};
 export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
 /** Local enrollment is not evidence that Gate OAuth is active. */
-export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumerAccess:string};
-export type AccessPolicy = {context:PolicyContext; officeLabel:string; enrollmentStatus:'enrolled';
+export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumer:string};
+export type ConsumerPolicy = {context:PolicyContext; officeLabel:string; enrollmentStatus:'enrolled';
     gateOAuthStatus:'unknown'; policy:string[]};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
@@ -15,13 +15,17 @@ export interface DeskService {
     /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */
     bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number):Promise<number>;
     detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey,options?:GateTrustOptions):Promise<string>; removeGate(gate:string):Promise<any>;
-    setDefaultExposition(office:string,codes:string[]):Promise<any>; setPolicy(context:any,codes:string[]):Promise<any>;
+    setDefaultExposition(office:string,codes:string[]):Promise<any>;
     /** Detached local enrollments; does not establish Gate OAuth activity or confer authority. */
-    listAccessPolicies():AccessPolicy[];
+    listConsumerPolicies():ConsumerPolicy[];
     /** Save only if the selected enrollment still has the expected effective Policy. */
-    updateAccessPolicy(context:PolicyContext,expected:string[],codes:string[]):Promise<string[]>;
-    removeAccess(context:any):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
-    receive(compact:string,delivery:Delivery):Promise<string>;
+    updateConsumerPolicy(context:PolicyContext,expected:string[],codes:string[]):Promise<string>;
+    removeConsumer(context:PolicyContext):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
+    /** Return signed inventory and policy snapshots to send after an authenticated channel reconnects. */
+    synchronize(context:{gate:string;account:string;office:string;desk:string}):Promise<string[]>;
+    /** Return queued signed Policy snapshots after enrollment or local edits. */
+    drainOutbox(delivery:Delivery):string[];
+    receive(compact:string,delivery:Delivery):Promise<string|undefined>;
 }
 export declare function createDesk(options:{wire:any}):(options:Omit<DeskOptions,'wire'>)=>DeskService;
 export default function Desk(options:{wire:any}):(options:Omit<DeskOptions,'wire'>)=>DeskService;
@@ -35,8 +39,12 @@ declare global {
     type Pde_Desk_Core_Delivery = Delivery;
     type Pde_Desk_Core_Adapters = readonly ResourceAdapter[];
     type Pde_Desk_Core_Save = (state:any)=>Promise<void>;
+    type Pde_Desk_Core_AsyncAction = () => Promise<any>;
+    type Pde_Desk_Core_MessagePromise = Promise<string|undefined>;
     type Pde_Desk_Core_Action = (state:any)=>any;
-    type Pde_Desk_Core_Channel = {communication:string; desk:string; seen:Map<string,{compact:string;result:Promise<string>}>};
+    type Pde_Desk_Core_Channel = {communication:string; desk:string; epoch:string;
+        seen:Map<string,{compact:string;result:Promise<string|undefined>;epoch:string}>;
+        inventories:Map<string,{request:Pde_Wire_Message;eligible:string[]}>;outbox:string[]};
     type Pde_Desk_Core_Service = DeskService;
     type Pde_Desk_Core_Desk = ReturnType<typeof import('./src/Desk.mjs').default>;
     type Pde_Desk_Core_Desk__createDesk = typeof import('./src/Desk.mjs').createDesk;

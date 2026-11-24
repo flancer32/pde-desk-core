@@ -2,9 +2,9 @@
 
 - Path: `ctx/docs/code/testing.md`
 - Template Version: `20261104`
-- Changed: `20261109`
+- Changed: `20261124`
 
-Run `npm test`, `teqfw-platform .`, `teqfw-esm-validator src` and `npm pack --dry-run --ignore-scripts` for current implementation changes. Tests cover enrollment, live Discovery, signed execution, Desk Policy denial, verified immutable Consumer identity isolated from spoofed Resource arguments, duplicate/forged/stale delivery, immutable initial Policy behavior and state restoration. Gate removal coverage proves that an Invocation already past initial Policy authorization waits for the serialized write and rechecks current authority before Resource execution; same-key reapproval cannot restore a tombstoned enrollment, unrelated Gate authority remains usable, a fresh Consumer can enroll, and detach/reattach cannot bypass revocation. The assembled Browser vertical belongs to the Gate/application integration check; unit success alone does not prove it.
+Run `npm test`, `teqfw-platform .`, `teqfw-esm-validator src` and `npm pack --dry-run --ignore-scripts` for current implementation changes. Focused tests cover Wire v4 repeat enrollment preserving edited Policy, signed initial and changed snapshots including empty exposure, post-consent Policy refresh, local denial despite prior exposure, exact Consumer deletion, complete inventory cleanup, failed/partial inventory retention, enrollment/inventory race isolation, Account and Consumer scoping, verified Consumer UUID propagation, one-attempt Invocation and Resource evidence boundaries. They also cover trust revocation, reapproval without Policy restoration, and prior-channel replay rejection. Desk App, Echo, Telegram and Office relay integration remains downstream work and is not proved by these package checks.
 
 `test/unit/Desk.test.mjs` and `PackageInfo.test.mjs` map to source components. `test/integration/desk.test.mjs` uses actual installed Wire cryptography. The integration test uses the installed dependency graph selected by the manifest. Context-only changes use structural validation and diff checks.
 

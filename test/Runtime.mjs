@@ -6,5 +6,7 @@ const container = new Container({namespaces:[
 ],preprocessors:['Test_Preprocessor$']});
 const createWireModule = await container.get('Pde_Wire_Wire__createWire');
 const createDeskModule = await container.get('Pde_Desk_Core_Desk__createDesk');
+/** @param {any} options */
 export const createWire = options => createWireModule(options);
+/** @param {any} options */
 export const createDesk = options => createDeskModule({wire:options.wire})(options);
