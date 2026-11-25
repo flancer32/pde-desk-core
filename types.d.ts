@@ -42,8 +42,7 @@ declare global {
     type Pde_Desk_Core_AsyncAction = () => Promise<any>;
     type Pde_Desk_Core_MessagePromise = Promise<string|undefined>;
     type Pde_Desk_Core_Action = (state:any)=>any;
-    type Pde_Desk_Core_Channel = {communication:string; desk:string; epoch:string;
-        seen:Map<string,{compact:string;result:Promise<string|undefined>;epoch:string}>;
+    type Pde_Desk_Core_Channel = {communication:string; desk:string;
         inventories:Map<string,{request:Pde_Wire_Message;eligible:string[]}>;outbox:string[]};
     type Pde_Desk_Core_Service = DeskService;
     type Pde_Desk_Core_Desk = ReturnType<typeof import('./src/Desk.mjs').default>;

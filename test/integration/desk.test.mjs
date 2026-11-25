@@ -89,8 +89,8 @@ test('Consumer deletion is exact to Gate, Account, Consumer and attachment', asy
     const deleted = f.wire.message('consumer.deleted',f.context,{deskId:f.identity.deskId});
     await f.desk.receive(await f.wire.sign(deleted,f.gate),f.delivery);
     assert.deepEqual(f.desk.listConsumerPolicies().map((/** @type {any} */ item)=>item.context.consumer),[other.consumer]);
-    assert.equal((await f.enroll(f.context,uuid())).message.body.enrolled,false);
-    assert.equal((await f.invoke()).message.body.outcome,'not_executed');
+    assert.equal((await f.enroll(f.context,uuid())).message.body.enrolled,true);
+    assert.equal((await f.invoke()).message.body.outcome,'success');
     assert.equal((await f.invoke(other)).message.body.outcome,'success');
 });
 
@@ -160,7 +160,7 @@ test('failed or partial inventory retains local Policies', async () => {
     assert.equal(f.desk.listConsumerPolicies().length,1);
 });
 
-test('verified Consumer UUID reaches the Resource and Invocation is attempted once', async () => {
+test('verified Consumer UUID reaches the Resource and each valid Invocation is processed', async () => {
     const f = await fixture();
     await f.enroll(); await f.finalize();
     const invocation = uuid();
@@ -173,11 +173,12 @@ test('verified Consumer UUID reaches the Resource and Invocation is attempted on
     assert.deepEqual(f.executionContext,{invocationId:invocation,consumer:{gateId:f.gate.id,accountId:f.account,consumerId:f.consumer}});
     assert.equal(Object.isFrozen(f.executionContext),true);
     assert.equal(Object.isFrozen(f.executionContext.consumer),true);
-    await assert.rejects(f.desk.receive(compact,f.delivery),/Duplicate/);
-    assert.equal(f.executions,1);
+    const repeated = await f.desk.receive(compact,f.delivery);
+    assert.equal((await f.wire.verify(repeated,f.identity.publicJwk)).body.outcome,'success');
+    assert.equal(f.executions,2);
 });
 
-test('old communication evidence is rejected and Resource evidence is preserved', async () => {
+test('the active communication is validated and Resource evidence is preserved', async () => {
     const f = await fixture({execute:() => ({outcome:'execution-error',data:{saved:false},
         evidence:{origin:'resource',effects:'confirmed',reason:'Resource reported a write failure'}})});
     await f.enroll(); await f.finalize();
@@ -188,12 +189,37 @@ test('old communication evidence is rejected and Resource evidence is preserved'
     assert.equal((await f.wire.verify(first,f.identity.publicJwk)).body.outcome,'execution_error');
     f.desk.openCommunication({...f.delivery,communication:'channel-two'});
     f.delivery.communication = 'channel-two';
-    await assert.rejects(f.desk.receive(stale,{...f.delivery,communication:'channel-two'}),/prior-channel/);
+    const repeatedOnCurrentChannel = await f.desk.receive(stale,{...f.delivery,communication:'channel-two'});
+    assert.equal((await f.wire.verify(repeatedOnCurrentChannel,f.identity.publicJwk)).body.outcome,'execution_error');
     const current = await f.invoke();
     assert.equal(current.message.body.outcome,'execution_error');
     assert.equal(current.message.body.reason,'Resource reported a write failure');
     assert.equal(current.message.body.source,'desk');
-    assert.equal(f.executions,2);
+    assert.equal(f.executions,3);
+});
+
+test('valid processing continues beyond the former message and Invocation history limits', async () => {
+    const f = await fixture();
+    await f.enroll(); await f.finalize();
+    for (let i=0;i<4100;i++) {
+        const result = await f.invoke();
+        assert.equal(result.message.body.outcome,'success');
+    }
+    assert.equal(f.executions,4100);
+});
+
+test('inventory correlation remains pending beyond the former lifetime limit and retires completed entries', async () => {
+    const f = await fixture();
+    let request;
+    for (let i=0;i<1025;i++) {
+        const [compact] = await f.desk.synchronize({gate:f.gate.id,account:f.account,office:f.office,desk:'echo'});
+        request = await f.wire.verify(compact,f.identity.publicJwk);
+    }
+    const result = f.wire.message('consumer.inventory.result',request.context,
+        {deskId:f.identity.deskId,ok:false,complete:false,consumers:[],reason:'Inventory unavailable'},request.id);
+    const compactResult = await f.wire.sign(result,f.gate);
+    await f.desk.receive(compactResult,f.delivery);
+    await assert.rejects(f.desk.receive(compactResult,f.delivery),/Uncorrelated Consumer inventory result/);
 });
 
 test('invalid Resource outcome evidence becomes an unknown result without leaking exception details', async () => {

@@ -42,9 +42,11 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             value.some(code => !operations.has(code))) throw Error('Invalid local Policy');
         return [...value].sort();
     };
-    let current = state === null ? {version: 4, deskId: identity.deskId, attachments: [], gates: [], gateOrigins: [], consumers: [], deletedConsumers: []} : detach(state);
+    let current = state === null ? {version: 4, deskId: identity.deskId, attachments: [], gates: [], gateOrigins: [], consumers: []} : detach(state);
+    // Older snapshots may contain replay tombstones. They are not part of Desk authority state.
+    delete current.deletedConsumers;
     if (current.version !== 4 || current.deskId !== identity.deskId ||
-        !['attachments', 'gates', 'consumers', 'deletedConsumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
+        !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
     if (current.attachmentRevision === undefined) current.attachmentRevision = 0;
     if (!Number.isSafeInteger(current.attachmentRevision) || current.attachmentRevision < 0) throw Error('Invalid attachment revision');
     // Stored records are local authority, never transport assertions; reject malformed records.
@@ -83,14 +85,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             throw Error('Invalid Consumer enrollment');
         consumer.policy = codes(consumer.policy);
     }
-    for (const deleted of current.deletedConsumers) if (!gateId(deleted.gate) || !uuid(deleted.account) || !uuid(deleted.consumer) ||
-        !uuid(deleted.office) || !route(deleted.desk))
-        throw Error('Invalid deleted Consumer identity');
-    if (new Set(current.deletedConsumers.map(keyOf)).size !== current.deletedConsumers.length) throw Error('Duplicate deleted Consumer identity');
     const initial = codes(defaultExposition);
     const channels = new Map();
-    const seenByOffice = new Map();
-    const invocations = new Set();
     let writing = Promise.resolve();
     let policyMessages = Promise.resolve();
     /** @param {Pde_Desk_Core_AsyncAction} action @returns {Promise<any>} */
@@ -154,7 +150,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     return {approved:false, created:false};
                 const attachment = next.attachments.find((/** @type {any} */ a) => a.office === c.office && a.desk === c.desk);
                 if (!attachment) return {approved:false, created:false};
-                if (next.deletedConsumers.some((/** @type {any} */ item) => keyOf(item) === keyOf(c))) return {approved:false, created:false};
                 const existing = next.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
                 if (existing) {
                     if (existing.removed) return {approved:false, created:false};
@@ -200,10 +195,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         }
         if (request.type !== 'invocation.request') throw Error('Unsupported Desk request');
         if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
-        const invocation = JSON.stringify([c.gate, c.account, c.consumer, c.office, c.desk, request.body.invocation]);
-        if (invocations.has(invocation)) throw Error('Duplicate Invocation');
-        if (invocations.size >= 4096) throw Error('Desk replay capacity exhausted');
-        invocations.add(invocation);
         const operation = operations.get(request.body.operation);
         if (!operation || !policyAllows(request, operation.code)) return refused(request, 'Desk Policy refused the Operation');
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
@@ -284,7 +275,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         },
         /** @param {string} office */
         async detach(office) {
-            // Stop new traffic before durable removal; retain removed identities as tombstones.
+            // Stop new traffic before durable removal.
             channels.delete(office);
             return commit(next => {
                 next.attachments = next.attachments.filter((/** @type {any} */ a) => a.office !== office);
@@ -368,9 +359,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         /** @param {Pde_Desk_Core_Delivery} delivery */
         openCommunication({office, desk, communication}) {
             if (!identifier(communication) || !attachmentAt({office, desk, communication})) throw Error('Attachment approval required');
-            let seen = seenByOffice.get(office);
-            if (!seen) {seen = new Map(); seenByOffice.set(office, seen);}
-            channels.set(office, {communication, desk, seen, epoch:crypto.randomUUID(), inventories:new Map(), outbox:[]});
+            channels.set(office, {communication, desk, inventories:new Map(), outbox:[]});
         },
         /** Create ordered reconnect messages for a trusted Gate/account on this live channel. */
         /** @param {{gate:string;account:string;office:string;desk:string}} context */
@@ -385,7 +374,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 item.gate === scope.gate && item.account === scope.account && item.office === scope.office && item.desk === scope.desk)
                 .map((/** @type {any} */ item) => item.consumer);
             const request = wire.message('consumer.inventory.request', scope, {deskId:identity.deskId});
-            if (channel.inventories.size >= 1024) throw Error('Consumer inventory request capacity exhausted');
             channel.inventories.set(request.id, {request, eligible});
             return serializePolicyMessage(async () => {
                 const messages = [await wire.sign(request, identity)];
@@ -417,18 +405,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             // State commits replace the immutable snapshot. Requiring the same snapshot
             // binds this proof to the trust state inspected before asynchronous verification.
             if (current !== verifiedState || channelAt(delivery) !== channel) throw Error('Attachment or trust changed');
-            const requestKey = JSON.stringify([request.context.gate, request.id]);
-            const duplicate = channel.seen.get(requestKey);
-            if (duplicate) {
-                if (duplicate.epoch !== channel.epoch || duplicate.compact !== compact || request.type !== 'consumer.enroll')
-                    throw Error('Duplicate, conflicting or prior-channel request');
-                const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(request.context));
-                if (!consumer || consumer.removed || consumer.desk !== delivery.desk)
-                    return response(request, 'consumer.enrolled', {attempt: request.body.attempt, deskId: identity.deskId,
-                        enrolled: false, source: 'desk', reason: 'Enrollment refused'});
-                return duplicate.result;
-            }
-            if (channel.seen.size >= 1024) throw Error('Attachment replay capacity exhausted');
             let result;
             if (request.type === 'consumer.deleted') {
                 if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
@@ -437,9 +413,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                         !next.gates.some((/** @type {any} */ gate) => gate.gate === request.context.gate) ||
                         !next.attachments.some((/** @type {any} */ item) => item.office === request.context.office &&
                             item.desk === request.context.desk)) return;
-                    if (!next.deletedConsumers.some((/** @type {any} */ item) => keyOf(item) === keyOf(request.context)))
-                        next.deletedConsumers.push({gate:request.context.gate, account:request.context.account,
-                            consumer:request.context.consumer, office:request.context.office, desk:request.context.desk});
                     next.consumers = next.consumers.filter((/** @type {any} */ item) => keyOf(item) !== keyOf(request.context));
                 }).then(() => undefined);
             } else if (request.type === 'consumer.inventory.result') {
@@ -463,15 +436,10 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                         !request.body.consumers.includes(consumer.consumer));
                     for (const consumer of removed) {
                         next.consumers = next.consumers.filter((/** @type {any} */ item) => keyOf(item) !== keyOf(consumer));
-                        const deleted = {gate:consumer.gate, account:consumer.account, consumer:consumer.consumer,
-                            office:consumer.office, desk:consumer.desk};
-                        if (!next.deletedConsumers.some((/** @type {any} */ item) => keyOf(item) === keyOf(deleted)))
-                            next.deletedConsumers.push(deleted);
                     }
                 });
                 result = Promise.resolve(undefined);
             } else result = process(request, channel, delivery, verifiedState);
-            channel.seen.set(requestKey, {compact, result, epoch:channel.epoch});
             return result;
         },
     });
