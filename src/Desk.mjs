@@ -78,9 +78,10 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         }
     }
     for (const consumer of current.consumers) {
+        delete consumer.eligible;
         if (!gateId(consumer.gate) || !uuid(consumer.account) || !uuid(consumer.consumer) || !uuid(consumer.office) ||
         !route(consumer.desk) || !identifier(consumer.attempt) ||
-        typeof consumer.removed !== 'boolean' || typeof consumer.detached !== 'boolean' || typeof consumer.eligible !== 'boolean' ||
+        typeof consumer.removed !== 'boolean' || typeof consumer.detached !== 'boolean' ||
         !consumer.removed && !current.attachments.some((/** @type {any} */ a) => a.office === consumer.office && a.desk === consumer.desk))
             throw Error('Invalid Consumer enrollment');
         consumer.policy = codes(consumer.policy);
@@ -88,13 +89,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     const initial = codes(defaultExposition);
     const channels = new Map();
     let writing = Promise.resolve();
-    let policyMessages = Promise.resolve();
-    /** @param {Pde_Desk_Core_AsyncAction} action @returns {Promise<any>} */
-    const serializePolicyMessage = action => {
-        const result = policyMessages.then(action);
-        policyMessages = result.then(() => {}, () => {});
-        return result;
-    };
     /** @param {Pde_Desk_Core_Action} action @returns {Promise<any>} */
     const commit = action => {
         const work = writing.then(async () => {
@@ -126,16 +120,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     /** @param {Pde_Wire_Message} request @param {string} reason @returns {Promise<string>} */
     const refused = (request, reason) => response(request, 'invocation.result', {deskId: identity.deskId, invocation: request.body.invocation,
         outcome: 'not_executed', source: 'desk', reason});
-    /** @param {any} context @param {any} consumer @returns {Promise<string>} */
-    const signedPolicySnapshot = (context, consumer) => {
-        const exposure = consumer.policy.map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)}));
-        return wire.sign(wire.message('policy.snapshot', context, {deskId: identity.deskId, operations:exposure}), identity);
-    };
-    /** @param {any} context @param {any} consumer @returns {Promise<string>} */
-    const publishPolicy = async (context, consumer) => {
-        const scope = {gate:context.gate, account:context.account, consumer:context.consumer, office:context.office, desk:context.desk};
-        return signedPolicySnapshot(scope, consumer);
-    };
     /** @param {Pde_Wire_Message} request @param {Pde_Desk_Core_Channel} channel @param {Pde_Desk_Core_Delivery} delivery @param {any} verifiedState @returns {Promise<string>} */
     const process = async (request, channel, delivery, verifiedState) => {
         const c = request.context;
@@ -157,33 +141,11 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     return {approved:true, created:false};
                 }
                 next.consumers.push({...c, attempt: request.body.attempt, policy: [...attachment.defaultExposition],
-                    removed: false, detached:false, eligible:false});
+                    removed: false, detached:false});
                 return {approved:true, created:true};
-            });
-            if (approved.approved && approved.created) await serializePolicyMessage(async () => {
-                const enrolled = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
-                const compact = await signedPolicySnapshot(c, enrolled);
-                if (channels.get(delivery.office) === channel) channel.outbox.push(compact);
             });
             return response(request, 'consumer.enrolled', {attempt: request.body.attempt, deskId: identity.deskId,
                 enrolled: approved.approved, source: 'desk', ...approved.approved ? {} : {reason: 'Enrollment refused'}});
-        }
-        if (request.type === 'policy.refresh.request') {
-            if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
-            return serializePolicyMessage(async () => {
-                await commit(next => {
-                    if (current !== verifiedState || channels.get(delivery.office) !== channel ||
-                        !next.gates.some((/** @type {any} */ gate) => gate.gate === c.gate) ||
-                        !next.attachments.some((/** @type {any} */ item) => item.office === c.office && item.desk === c.desk)) return;
-                    const enrolled = next.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
-                    if (enrolled && !enrolled.removed) enrolled.eligible = true;
-                });
-                const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
-                const ok = !!consumer && !consumer.removed;
-                return response(request, 'policy.refresh.result', {deskId: identity.deskId, ok,
-                    operations: ok ? consumer.policy.map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
-                    ...ok ? {} : {reason: 'Consumer is not enrolled'}});
-            });
         }
         if (request.type === 'discovery.request') {
             if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
@@ -336,8 +298,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             const target = {...context};
             const previous = codes(expected);
             const policy = codes(value);
-            return serializePolicyMessage(async () => {
-                await commit(next => {
+            return commit(next => {
                     const consumer = next.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(target));
                     if (target.deskId !== identity.deskId || !consumer || consumer.removed || consumer.desk !== target.desk ||
                         !next.attachments.some((/** @type {any} */ a) => a.office === target.office && a.desk === target.desk) ||
@@ -347,9 +308,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                         throw Error('Consumer Policy changed');
                     consumer.policy = policy;
                 });
-                const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(target));
-                return publishPolicy(target, consumer);
-            });
         },
         /** @param {any} context */
         async removeConsumer(context) {return commit(next => {
@@ -359,36 +317,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         /** @param {Pde_Desk_Core_Delivery} delivery */
         openCommunication({office, desk, communication}) {
             if (!identifier(communication) || !attachmentAt({office, desk, communication})) throw Error('Attachment approval required');
-            channels.set(office, {communication, desk, inventories:new Map(), outbox:[]});
-        },
-        /** Create ordered reconnect messages for a trusted Gate/account on this live channel. */
-        /** @param {{gate:string;account:string;office:string;desk:string}} context */
-        async synchronize(context) {
-            const channel = channels.get(context.office);
-            if (!channel || channel.desk !== context.desk ||
-                !current.attachments.some((/** @type {any} */ item) => item.office === context.office && item.desk === context.desk) ||
-                !current.gates.some((/** @type {any} */ gate) => gate.gate === context.gate) ||
-                !identifier(context.account)) throw Error('Trusted live channel required');
-            const scope = {gate:context.gate, account:context.account, office:context.office, desk:context.desk};
-            const eligible = current.consumers.filter((/** @type {any} */ item) => item.eligible && !item.removed &&
-                item.gate === scope.gate && item.account === scope.account && item.office === scope.office && item.desk === scope.desk)
-                .map((/** @type {any} */ item) => item.consumer);
-            const request = wire.message('consumer.inventory.request', scope, {deskId:identity.deskId});
-            channel.inventories.set(request.id, {request, eligible});
-            return serializePolicyMessage(async () => {
-                const messages = [await wire.sign(request, identity)];
-                for (const consumer of current.consumers) if (!consumer.removed && consumer.gate === scope.gate &&
-                    consumer.account === scope.account && consumer.office === scope.office && consumer.desk === scope.desk) {
-                    messages.push(await signedPolicySnapshot({...scope, consumer:consumer.consumer}, consumer));
-                }
-                return messages;
-            });
-        },
-        /** Return queued signed Policy snapshots after processing an enrollment or local edit. */
-        /** @param {Pde_Desk_Core_Delivery} delivery */
-        drainOutbox(delivery) {
-            const channel = channelAt(delivery);
-            return channel.outbox.splice(0);
+            channels.set(office, {communication, desk});
         },
         /** @param {{office:string;communication:string}} delivery */
         closeCommunication({office, communication}) {
@@ -415,30 +344,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                             item.desk === request.context.desk)) return;
                     next.consumers = next.consumers.filter((/** @type {any} */ item) => keyOf(item) !== keyOf(request.context));
                 }).then(() => undefined);
-            } else if (request.type === 'consumer.inventory.result') {
-                const replyTo = request.replyTo;
-                if (!replyTo) throw Error('Uncorrelated Consumer inventory result');
-                const pending = replyTo ? channel.inventories.get(replyTo) : undefined;
-                if (!pending || request.body.deskId !== identity.deskId ||
-                    Object.keys(request.context).length !== Object.keys(pending.request.context).length ||
-                    Object.entries(pending.request.context).some(([key, value]) => request.context[key] !== value))
-                    throw Error('Uncorrelated Consumer inventory result');
-                wire.correlate(request, pending.request);
-                channel.inventories.delete(replyTo);
-                if (request.body.ok && request.body.complete) await commit(next => {
-                    if (channels.get(delivery.office) !== channel ||
-                        !next.gates.some((/** @type {any} */ gate) => gate.gate === request.context.gate) ||
-                        !next.attachments.some((/** @type {any} */ item) => item.office === request.context.office &&
-                            item.desk === request.context.desk)) return;
-                    const removed = next.consumers.filter((/** @type {any} */ consumer) => pending.eligible.includes(consumer.consumer) && consumer.eligible &&
-                        consumer.gate === request.context.gate && consumer.account === request.context.account &&
-                        consumer.office === request.context.office && consumer.desk === request.context.desk &&
-                        !request.body.consumers.includes(consumer.consumer));
-                    for (const consumer of removed) {
-                        next.consumers = next.consumers.filter((/** @type {any} */ item) => keyOf(item) !== keyOf(consumer));
-                    }
-                });
-                result = Promise.resolve(undefined);
             } else result = process(request, channel, delivery, verifiedState);
             return result;
         },
