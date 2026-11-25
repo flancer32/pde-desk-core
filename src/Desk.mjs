@@ -1,6 +1,6 @@
 // @ts-check
 /** @namespace Pde_Desk_Core_Desk
- * @description Portable Desk attachment, trust, enrollment, Policy and execution decisions. */
+ * @description Portable Desk attachment, trust, Consumer Policy and execution decisions. */
 /** @param {string} value @returns {boolean} */
 const route = value => typeof value === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(value);
 /** @param {string} value @returns {boolean} */
@@ -79,11 +79,12 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     }
     for (const consumer of current.consumers) {
         delete consumer.eligible;
+        delete consumer.attempt;
         if (!gateId(consumer.gate) || !uuid(consumer.account) || !uuid(consumer.consumer) || !uuid(consumer.office) ||
-        !route(consumer.desk) || !identifier(consumer.attempt) ||
+        !route(consumer.desk) ||
         typeof consumer.removed !== 'boolean' || typeof consumer.detached !== 'boolean' ||
         !consumer.removed && !current.attachments.some((/** @type {any} */ a) => a.office === consumer.office && a.desk === consumer.desk))
-            throw Error('Invalid Consumer enrollment');
+            throw Error('Invalid local Consumer relationship');
         consumer.policy = codes(consumer.policy);
     }
     const initial = codes(defaultExposition);
@@ -124,45 +125,41 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     const process = async (request, channel, delivery, verifiedState) => {
         const c = request.context;
         if (c.office !== delivery.office || c.desk !== undefined && c.desk !== delivery.desk) throw Error('Wrong Desk attachment');
-        if (request.type === 'consumer.enroll') {
-            if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
-            const approved = await commit(next => {
-                // A write queued after signature verification may have revoked/replaced
-                // this Gate while this enrollment waited for serialized persistence.
-                if (current !== verifiedState || channels.get(delivery.office) !== channel ||
-                    !next.gates.some((/** @type {any} */ g) => g.gate === c.gate))
-                    return {approved:false, created:false};
-                const attachment = next.attachments.find((/** @type {any} */ a) => a.office === c.office && a.desk === c.desk);
-                if (!attachment) return {approved:false, created:false};
-                const existing = next.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
-                if (existing) {
-                    if (existing.removed) return {approved:false, created:false};
-                    existing.attempt = request.body.attempt;
-                    return {approved:true, created:false};
-                }
-                next.consumers.push({...c, attempt: request.body.attempt, policy: [...attachment.defaultExposition],
-                    removed: false, detached:false});
-                return {approved:true, created:true};
+        if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
+        /** Initialize a missing relationship only after request provenance and attachment verification. @returns {Promise<boolean>} */
+        const initialize = async () => {
+            const existing = current.consumers.find((/** @type {any} */ consumer) => keyOf(consumer) === keyOf(c));
+            if (existing) return !existing.removed;
+            const initialized = await commit(next => {
+                if (channels.get(delivery.office) !== channel ||
+                    !next.gates.some((/** @type {any} */ gate) => gate.gate === c.gate &&
+                        JSON.stringify(gate.publicJwk) === JSON.stringify(verifiedState.gates.find((/** @type {any} */ item) => item.gate === c.gate)?.publicJwk)))
+                    return false;
+                const attachment = next.attachments.find((/** @type {any} */ item) => item.office === c.office && item.desk === c.desk);
+                if (!attachment) return false;
+                const currentConsumer = next.consumers.find((/** @type {any} */ consumer) => keyOf(consumer) === keyOf(c));
+                if (currentConsumer) return !currentConsumer.removed;
+                next.consumers.push({...c, policy:[...attachment.defaultExposition], removed:false, detached:false});
+                return true;
             });
-            return response(request, 'consumer.enrolled', {attempt: request.body.attempt, deskId: identity.deskId,
-                enrolled: approved.approved, source: 'desk', ...approved.approved ? {} : {reason: 'Enrollment refused'}});
-        }
+            return initialized;
+        };
         if (request.type === 'discovery.request') {
-            if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
+            const active = await initialize();
             const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
-            const ok = !!consumer && !consumer.removed;
+            const ok = active && !!consumer && !consumer.removed;
             return response(request, 'discovery.result', {deskId: identity.deskId, ok,
                 operations: ok ? consumer.policy.map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
-                ...ok ? {} : {reason: 'Consumer is not enrolled'}});
+                ...ok ? {} : {reason: 'Consumer is not authorized'}});
         }
         if (request.type !== 'invocation.request') throw Error('Unsupported Desk request');
-        if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
+        const active = await initialize();
         const operation = operations.get(request.body.operation);
-        if (!operation || !policyAllows(request, operation.code)) return refused(request, 'Desk Policy refused the Operation');
+        if (!active || !operation || !policyAllows(request, operation.code)) return refused(request, 'Desk Policy refused the Operation');
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
         await writing;
         channelAt(delivery);
-        if (current !== verifiedState || channels.get(delivery.office) !== channel || !current.gates.some((/** @type {any} */ g) => g.gate === c.gate) ||
+        if (channels.get(delivery.office) !== channel || !current.gates.some((/** @type {any} */ g) => g.gate === c.gate) ||
             !policyAllows(request, operation.code)) return refused(request, 'Desk authority changed before execution');
         let execution;
         try {
@@ -193,7 +190,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 const attachment = current.attachments.find((/** @type {any} */ a) => a.office === consumer.office && a.desk === consumer.desk);
                 return {context:{deskId:identity.deskId, gate:consumer.gate, account:consumer.account,
                     consumer:consumer.consumer, office:consumer.office, desk:consumer.desk},
-                officeLabel:attachment.label, enrollmentStatus:'enrolled', gateOAuthStatus:'unknown', policy:[...consumer.policy]};
+                officeLabel:attachment.label, gateOAuthStatus:'unknown', policy:[...consumer.policy]};
             });
         },
         /** @param {any} input */
@@ -311,8 +308,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         },
         /** @param {any} context */
         async removeConsumer(context) {return commit(next => {
-            const consumer = next.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(context));
-            if (consumer) consumer.removed = true;
+            next.consumers = next.consumers.filter((/** @type {any} */ a) => keyOf(a) !== keyOf(context));
         });},
         /** @param {Pde_Desk_Core_Delivery} delivery */
         openCommunication({office, desk, communication}) {
@@ -333,7 +329,14 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             const request = await wire.verify(compact, gate.publicJwk);
             // State commits replace the immutable snapshot. Requiring the same snapshot
             // binds this proof to the trust state inspected before asynchronous verification.
-            if (current !== verifiedState || channelAt(delivery) !== channel) throw Error('Attachment or trust changed');
+            const trustedBefore = verifiedState.gates.find((/** @type {any} */ item) => item.gate === candidate.context.gate),
+                trustedNow = current.gates.find((/** @type {any} */ item) => item.gate === candidate.context.gate),
+                attachmentBefore = verifiedState.attachments.find((/** @type {any} */ item) => item.office === delivery.office && item.desk === delivery.desk),
+                attachmentNow = current.attachments.find((/** @type {any} */ item) => item.office === delivery.office && item.desk === delivery.desk);
+            if (channelAt(delivery) !== channel || !trustedBefore || !trustedNow ||
+                JSON.stringify(trustedBefore.publicJwk) !== JSON.stringify(trustedNow.publicJwk) ||
+                !attachmentBefore || !attachmentNow || attachmentBefore.relationshipRevision !== attachmentNow.relationshipRevision)
+                throw Error('Attachment or trust changed');
             let result;
             if (request.type === 'consumer.deleted') {
                 if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
@@ -344,7 +347,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                             item.desk === request.context.desk)) return;
                     next.consumers = next.consumers.filter((/** @type {any} */ item) => keyOf(item) !== keyOf(request.context));
                 }).then(() => undefined);
-            } else result = process(request, channel, delivery, verifiedState);
+            } else if (['discovery.request', 'invocation.request'].includes(request.type))
+                result = process(request, channel, delivery, verifiedState);
+            else throw Error('Unsupported Desk request');
             return result;
         },
     });

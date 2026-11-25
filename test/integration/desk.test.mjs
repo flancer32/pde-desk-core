@@ -38,11 +38,11 @@ async function fixture(options = {}) {
         if (message) wire.correlate(message,request);
         return {request,compact,result:signedResult,message};
     };
-    const enroll = (c = context, attempt = uuid()) => send('consumer.enroll',{attempt,deskId:identity.deskId},c);
+    const discover = (c = context) => send('discovery.request',{deskId:identity.deskId},c);
     const invoke = (c = context, body = {}) => send('invocation.request',{
         deskId:identity.deskId,invocation:uuid(),operation:'call',arguments:{text:'hello',...body},
     },c);
-    return {wire,gate,identity,account,office,consumer,desk,delivery,context,send,enroll,invoke,
+    return {wire,gate,identity,account,office,consumer,desk,delivery,context,send,discover,invoke,
         adapters,get executions(){return executions;},get executionContext(){return executionContext;}};
 }
 
@@ -58,21 +58,39 @@ test('Desk state drops obsolete sync eligibility and preserves local Policy',asy
     assert.deepEqual(desk.listConsumerPolicies()[0].policy,[]);
 });
 
-test('enrollment initializes one local Consumer Policy and repeated enrollment preserves edits', async () => {
+test('first Discovery initializes Default Exposition and repeated Discovery preserves local edits', async () => {
     const f = await fixture();
-    assert.equal((await f.enroll()).message.body.enrolled,true);
+    const first = await f.discover();
+    assert.equal(first.message.body.ok,true);
+    assert.deepEqual(first.message.body.operations.map((item)=>item.code),['call']);
     const context = f.desk.listConsumerPolicies()[0].context;
     await f.desk.updateConsumerPolicy(context,['call'],[]);
-    const repeated = await f.enroll(f.context,uuid());
-    assert.equal(repeated.message.body.enrolled,true);
+    const repeated = await f.discover();
+    assert.equal(repeated.message.body.ok,true);
+    assert.deepEqual(repeated.message.body.operations,[]);
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,[]);
     assert.equal((await f.invoke()).message.body.outcome,'not_executed');
     assert.equal(f.executions,0);
 });
 
+test('first Invocation initializes Default Exposition before applying its Policy', async () => {
+    const f = await fixture();
+    assert.equal((await f.invoke()).message.body.outcome,'success');
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
+    assert.equal(f.executions,1);
+});
+
+test('concurrent first requests initialize one Policy without resetting it', async () => {
+    const f = await fixture();
+    const [first, second] = await Promise.all([f.discover(), f.invoke()]);
+    assert.equal(first.message.body.ok, true);
+    assert.equal(second.message.body.outcome, 'success');
+    assert.equal(f.desk.listConsumerPolicies().length, 1);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy, ['call']);
+});
+
 test('live Discovery and Invocation use current Desk Policy', async () => {
     const f = await fixture();
-    await f.enroll();
     const discovery = await f.send('discovery.request',{deskId:f.identity.deskId});
     assert.equal(discovery.message.body.ok,true);
     assert.deepEqual(discovery.message.body.operations.map((/** @type {any} */ op)=>op.code),['call']);
@@ -84,22 +102,22 @@ test('live Discovery and Invocation use current Desk Policy', async () => {
 
 test('Consumer deletion is exact to Gate, Account, Consumer and attachment', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     const other = {...f.context,consumer:uuid()};
-    await f.enroll(other);
+    await f.discover(other);
     const deleted = f.wire.message('consumer.deleted',f.context,{deskId:f.identity.deskId});
     await f.desk.receive(await f.wire.sign(deleted,f.gate),f.delivery);
     assert.deepEqual(f.desk.listConsumerPolicies().map((/** @type {any} */ item)=>item.context.consumer),[other.consumer]);
-    assert.equal((await f.enroll(f.context,uuid())).message.body.enrolled,true);
+    assert.equal((await f.discover()).message.body.ok,true);
     assert.equal((await f.invoke()).message.body.outcome,'success');
     assert.equal((await f.invoke(other)).message.body.outcome,'success');
 });
 
 test('Consumer Policy is isolated across Account scopes and survives Gate Permission changes', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     const otherAccount = {...f.context,account:uuid()};
-    await f.enroll(otherAccount);
+    await f.discover(otherAccount);
     await f.desk.updateConsumerPolicy(f.desk.listConsumerPolicies().find((/** @type {any} */ item)=>item.context.account===f.account).context,['call'],[]);
     assert.equal((await f.invoke(f.context)).message.body.outcome,'not_executed');
     assert.equal((await f.invoke(otherAccount)).message.body.outcome,'success');
@@ -108,15 +126,15 @@ test('Consumer Policy is isolated across Account scopes and survives Gate Permis
 
 test('the same Consumer identity on another Office attachment receives an independent Policy', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     const office = uuid();
     await f.desk.attach({office,desk:'echo',label:'Second Office',defaultExposition:[]});
     const delivery = {office,desk:'echo',communication:'second-channel'};
     f.desk.openCommunication(delivery);
     const context = {...f.context,office};
-    const request = f.wire.message('consumer.enroll',context,{attempt:uuid(),deskId:f.identity.deskId});
+    const request = f.wire.message('discovery.request',context,{deskId:f.identity.deskId});
     const response = await f.desk.receive(await f.wire.sign(request,f.gate),delivery);
-    assert.equal((await f.wire.verify(response,f.identity.publicJwk)).body.enrolled,true);
+    assert.equal((await f.wire.verify(response,f.identity.publicJwk)).body.ok,true);
     const rows = f.desk.listConsumerPolicies();
     assert.equal(rows.length,2);
     assert.deepEqual(rows.find((/** @type {any} */ row)=>row.context.office===office).policy,[]);
@@ -125,30 +143,33 @@ test('the same Consumer identity on another Office attachment receives an indepe
 
 test('reattachment creates a fresh Consumer Policy from the new Default Exposition', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     await f.desk.updateConsumerPolicy(f.desk.listConsumerPolicies()[0].context,['call'],[]);
     await f.desk.detach(f.office);
     await f.desk.attach({office:f.office,desk:'echo',label:'Echo reattached',defaultExposition:['call']});
     f.delivery.communication = 'reattached-channel';
     f.desk.openCommunication(f.delivery);
-    assert.equal((await f.enroll(f.context,uuid())).message.body.enrolled,true);
+    assert.equal((await f.discover(f.context,uuid())).message.body.ok,true);
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
 });
 
 test('manual cleanup removes a stale relationship and a new Consumer gets its own Policy', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     const oldPolicy = f.desk.listConsumerPolicies()[0];
     await f.desk.removeConsumer(oldPolicy.context);
     assert.deepEqual(f.desk.listConsumerPolicies(),[]);
+    assert.equal((await f.discover()).message.body.ok,true);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
+    await f.desk.removeConsumer(oldPolicy.context);
     const replacement = {...f.context,consumer:uuid()};
-    assert.equal((await f.enroll(replacement)).message.body.enrolled,true);
+    assert.equal((await f.discover(replacement)).message.body.ok,true);
     assert.deepEqual(f.desk.listConsumerPolicies().map((/** @type {any} */ item)=>item.context.consumer),[replacement.consumer]);
 });
 
 test('verified Consumer UUID reaches the Resource and each valid Invocation is processed', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     const invocation = uuid();
     const request = f.wire.message('invocation.request',f.context,
         {deskId:f.identity.deskId,invocation,operation:'call',arguments:{consumer:{consumerId:'forged'}}});
@@ -167,7 +188,7 @@ test('verified Consumer UUID reaches the Resource and each valid Invocation is p
 test('the active communication is validated and Resource evidence is preserved', async () => {
     const f = await fixture({execute:() => ({outcome:'execution-error',data:{saved:false},
         evidence:{origin:'resource',effects:'confirmed',reason:'Resource reported a write failure'}})});
-    await f.enroll();
+    await f.discover();
     const request = f.wire.message('invocation.request',f.context,
         {deskId:f.identity.deskId,invocation:uuid(),operation:'call',arguments:{}});
     const stale = await f.wire.sign(request,f.gate);
@@ -186,7 +207,7 @@ test('the active communication is validated and Resource evidence is preserved',
 
 test('valid processing continues beyond the former message and Invocation history limits', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     for (let i=0;i<4100;i++) {
         const result = await f.invoke();
         assert.equal(result.message.body.outcome,'success');
@@ -201,7 +222,7 @@ test('Desk exposes no Policy synchronization or Consumer roster API', async () =
 
 test('invalid Resource outcome evidence becomes an unknown result without leaking exception details', async () => {
     const f = await fixture({execute:() => {throw Error('private credential detail');}});
-    await f.enroll();
+    await f.discover();
     const result = await f.invoke();
     assert.equal(result.message.body.outcome,'unknown');
     assert.equal(result.message.body.reason,'Resource execution did not supply valid final evidence');
@@ -210,11 +231,11 @@ test('invalid Resource outcome evidence becomes an unknown result without leakin
 
 test('Gate trust removal stops execution and reapproval does not restore a Consumer Policy', async () => {
     const f = await fixture();
-    await f.enroll();
+    await f.discover();
     await f.desk.removeGate(f.gate.id);
     assert.equal(f.desk.snapshot().consumers[0].removed,true);
     await f.desk.trustGate(f.gate.publicJwk);
-    assert.equal((await f.enroll(f.context,uuid())).message.body.enrolled,false);
+    assert.equal((await f.discover(f.context,uuid())).message.body.ok,false);
     assert.equal((await f.invoke()).message.body.outcome,'not_executed');
     assert.equal(f.executions,0);
 });
@@ -231,7 +252,7 @@ test('an Invocation waiting on persistence rechecks Gate trust before execution'
         onVerified(/** @type {Pde_Wire_Message} */ message) {if (message.type==='invocation.request') verifiedInvocation();},
         async save() {if (holdSave) {holdSave=false; saveStarted(); await maySave;}},
     });
-    await f.enroll();
+    await f.discover();
     holdSave = true;
     const removing = f.desk.removeGate(f.gate.id);
     await started;
