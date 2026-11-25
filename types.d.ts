@@ -3,7 +3,7 @@ import '@flancer32/pde-wire';
 export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateKey:CryptoKey};
 export type Delivery = {office:string; desk:string; communication:string};
 export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
-    state?:any; save?:(state:any)=>Promise<void>};
+    state?:any; save?:(state:any)=>Promise<void>; logger?:any};
 export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
 /** Local enrollment is not evidence that Gate OAuth is active. */
 export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumer:string};

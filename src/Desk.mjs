@@ -21,9 +21,10 @@ const detach = value => structuredClone(value);
  * @param {Pde_Desk_Core_Codes} [deps.defaultExposition]
  * @param {any} [deps.state]
  * @param {Pde_Desk_Core_Save} [deps.save]
+ * @param {any} [deps.logger]
  * @returns {Pde_Desk_Core_Service} */
 function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
-    save = async () => {}}) {
+    save = async () => {},logger}) {
     if (!uuid(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
         identity.publicJwk.d !== undefined || !wire) throw Error('Invalid Desk capabilities');
@@ -88,6 +89,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         consumer.policy = codes(consumer.policy);
     }
     const initial = codes(defaultExposition);
+    const log=logger?.forSource('Pde_Desk_Core_Desk')??Object.freeze({debug(){},info(){},warn(){},error(){}});
     const channels = new Map();
     let writing = Promise.resolve();
     /** @param {Pde_Desk_Core_Action} action @returns {Promise<any>} */
@@ -148,6 +150,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             const active = await initialize();
             const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
             const ok = active && !!consumer && !consumer.removed;
+            log.debug('Discovery completed',{stage:'discovery.admission',messageId:request.id,office:c.office,desk:c.desk,outcome:ok?'accepted':'refused'});
             return response(request, 'discovery.result', {deskId: identity.deskId, ok,
                 operations: ok ? consumer.policy.map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
                 ...ok ? {} : {reason: 'Consumer is not authorized'}});
@@ -155,7 +158,12 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         if (request.type !== 'invocation.request') throw Error('Unsupported Desk request');
         const active = await initialize();
         const operation = operations.get(request.body.operation);
-        if (!active || !operation || !policyAllows(request, operation.code)) return refused(request, 'Desk Policy refused the Operation');
+        if (!active || !operation || !policyAllows(request, operation.code)) {
+            const reason='Desk Policy refused the Operation';
+            log.warn('Invocation refused by local Policy',{stage:'invocation.admission',messageId:request.id,
+                invocationId:request.body.invocation,operation:request.body.operation,outcome:'not_executed',reason});
+            return refused(request,reason);
+        }
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
         await writing;
         channelAt(delivery);
@@ -177,9 +185,14 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             execution = {outcome: (/** @type {Record<string,string>} */ ({'execution-success': 'success', 'execution-error': 'execution_error',
                 'not-executed': 'not_executed', 'unknown-outcome': 'unknown'}))[returned.outcome],
                 source: 'desk', reason: report.reason, ...Object.hasOwn(returned, 'data') ? {result: detach(returned.data)} : {}};
-        } catch {
+        } catch (error) {
+            const code=typeof error?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:undefined;
+            log.error('Resource did not provide valid final execution evidence',{stage:'resource.result',messageId:request.id,
+                invocationId:request.body.invocation,operation:request.body.operation,outcome:'unknown',...(code?{code}:{})});
             execution = {outcome: 'unknown', source: 'desk', reason: 'Resource execution did not supply valid final evidence'};
         }
+        log.info('Invocation completed at Desk',{stage:'invocation.response',messageId:request.id,invocationId:request.body.invocation,
+            operation:request.body.operation,outcome:execution.outcome,source:execution.source});
         return response(request, 'invocation.result', {deskId: identity.deskId, invocation: request.body.invocation, ...execution});
     };
     return Object.freeze({

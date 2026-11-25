@@ -100,6 +100,18 @@ test('live Discovery and Invocation use current Desk Policy', async () => {
     assert.equal(f.executions,0);
 });
 
+test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',async()=>{
+    const records=[];
+    const logger={forSource(source){return {debug(){},info(){},warn(message,data){records.push({source,message,data});},error(){}};}};
+    const f=await fixture({logger});
+    await f.discover();
+    await f.desk.updateConsumerPolicy(f.desk.listConsumerPolicies()[0].context,['call'],[]);
+    const denied=await f.invoke();
+    assert.equal(denied.message.body.outcome,'not_executed');
+    assert.deepEqual(records,[{source:'Pde_Desk_Core_Desk',message:'Invocation refused by local Policy',data:{stage:'invocation.admission',
+        messageId:denied.request.id,invocationId:denied.message.body.invocation,operation:'call',outcome:'not_executed',reason:'Desk Policy refused the Operation'}}]);
+});
+
 test('Consumer deletion is exact to Gate, Account, Consumer and attachment', async () => {
     const f = await fixture();
     await f.discover();
