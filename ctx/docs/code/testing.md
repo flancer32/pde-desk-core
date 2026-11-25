@@ -2,9 +2,9 @@
 
 - Path: `ctx/docs/code/testing.md`
 - Template Version: `20261104`
-- Changed: `20261124`
+- Changed: `20261125`
 
-Run `npm test`, `teqfw-platform .`, `teqfw-esm-validator src` and `npm pack --dry-run --ignore-scripts` for current implementation changes. Focused tests cover Wire v4 repeat enrollment preserving edited Policy, signed initial and changed snapshots including empty exposure, post-consent Policy refresh, local denial despite prior exposure, exact Consumer deletion, complete inventory cleanup, failed/partial inventory retention, enrollment/inventory race isolation, Account and Consumer scoping, verified Consumer UUID propagation, one-attempt Invocation and Resource evidence boundaries. They also cover trust revocation, reapproval without Policy restoration, and prior-channel replay rejection. Desk App, Echo, Telegram and Office relay integration remains downstream work and is not proved by these package checks.
+Run `npm test`, `teqfw-platform .`, `teqfw-esm-validator src` and `npm pack --dry-run --ignore-scripts` for current implementation changes. Focused tests cover Wire v4 repeat enrollment preserving edited Policy, signed initial and changed snapshots including empty exposure, post-consent Policy refresh, local denial despite prior exposure, exact Consumer deletion, complete inventory cleanup, failed/partial inventory retention, enrollment/inventory race isolation, Account and Consumer scoping, verified Consumer UUID propagation, Invocation and Resource evidence boundaries. They also cover trust revocation and reapproval without Policy restoration. Existing replay-rejection tests describe current behavior, not target requirements. Desk App, Echo, Telegram and Office relay integration remains downstream work and is not proved by these package checks.
 
 `test/unit/Desk.test.mjs` and `PackageInfo.test.mjs` map to source components. `test/integration/desk.test.mjs` uses actual installed Wire cryptography. The integration test uses the installed dependency graph selected by the manifest. Context-only changes use structural validation and diff checks.
 

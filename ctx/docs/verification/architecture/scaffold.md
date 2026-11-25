@@ -1,11 +1,11 @@
 # Desk Boundary Verification
 
 - Path: `ctx/docs/verification/architecture/scaffold.md`
-- Changed: `20261031`
+- Changed: `20261125`
 
 Primary target: [Desk Core architecture](../../architecture/overview.md); secondary target: [public integration](../../architecture/integration.md). Apply selected local checks with project dependencies available; retain actual run evidence separately and reverify affected expectations after a correction.
 
-Check public imports and DI contracts, not package names alone. Trace one signed enrollment, one consumer-initiated Discovery and one Invocation through actual Core. Verify that Resource execution requires Desk-local enrollment and Operation Policy and never Gate revalidation; the executor receives the verified immutable Consumer identity separately from arguments, while the Resource owns argument and target authorization. Forgery, wrong attachment and replay must fail before effects. A failed attempt must leave unrelated attachment/channel authority intact.
+Check public imports and DI contracts, not package names alone. Trace one signed enrollment, one consumer-initiated Discovery and one Invocation through actual Core. Verify that Resource execution requires Desk-local enrollment and Operation Policy and never Gate revalidation; the executor receives the verified immutable Consumer identity separately from arguments, while the Resource owns argument and target authorization. Forgery and wrong attachment must fail before effects; do not require historical Invocation replay rejection. A failed attempt must leave unrelated attachment/channel authority intact.
 
 Verify trust removal and detachment deny new execution without transferring unrelated authority on reconnection. Check unrelated Consumers remain isolated. Verify deletion notification and complete Account-scoped Consumer inventory clean up only deleted Consumers; an incomplete inventory or absent Gate Permission retains Policy. Exercise concurrent enrollment and reconnect reconciliation, and both additions and removals in signed Policy snapshots.
 

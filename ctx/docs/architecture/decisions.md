@@ -2,9 +2,9 @@
 
 - Path: `ctx/docs/architecture/decisions.md`
 - Template Version: `20260605`
-- Changed: `20261105`
+- Changed: `20261125`
 
-The multi-runtime restructuring task of 2026-10-30 replaces Gate-specific Mount Grants, session handshakes and legacy Snapshot authority. Keep Core separate from Web because independent Node/mobile implementations reuse its decisions. Keep Desk API separate for external Resource authors. Enrollment duplicates must preserve the same request content; conflicting requests fail. Invocation replay state is bounded and never evicts used IDs to accept a duplicate. Exhaustion fails rather than queues or replays. One request failure preserves unrelated channels and relationships.
+The multi-runtime restructuring task of 2026-10-30 replaces Gate-specific Mount Grants, session handshakes and legacy Snapshot authority. Keep Core separate from Web because independent Node/mobile implementations reuse its decisions. Keep Desk API separate for external Resource authors. Current runtime retains historical message and Invocation identifiers and imposes capacity limits; these are implementation discrepancies, not target requirements. Historical deduplication, replay caches and arbitrary lifetime caps are not required. One request failure preserves unrelated channels and relationships.
 
 Gate trust removal and Office detachment are local durable decisions: they prevent new local execution and clean up the affected Policies. Reapproval or reattachment cannot inherit unrelated authority. Consumer deletion is reconciled using a signed notification or a complete authenticated inventory, independent of Gate Permission removal. During asynchronous request verification, any committed state change invalidates the captured trust view; enrollment also compares that view within its serialized commit. This may fail closed on unrelated concurrent state edits, but does not admit work across revocation or trust replacement.
 
