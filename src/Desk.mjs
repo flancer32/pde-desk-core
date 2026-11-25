@@ -90,7 +90,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     }
     const initial = codes(defaultExposition);
     const log=logger?.forSource('Pde_Desk_Core_Desk')??Object.freeze({debug(){},info(){},warn(){},error(){}});
-    log.debug('Desk Runtime initialized',{stage:'runtime.initialize'});
+    log.info('Desk Runtime initialized',{stage:'runtime.initialize'});
     const channels = new Map();
     let writing = Promise.resolve();
     /** @param {Pde_Desk_Core_Action} action @returns {Promise<any>} */
