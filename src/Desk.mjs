@@ -44,8 +44,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         return [...value].sort();
     };
     let current = state === null ? {version: 4, deskId: identity.deskId, attachments: [], gates: [], gateOrigins: [], consumers: []} : detach(state);
-    // Older snapshots may contain replay tombstones. They are not part of Desk authority state.
-    delete current.deletedConsumers;
     if (current.version !== 4 || current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
     if (current.attachmentRevision === undefined) current.attachmentRevision = 0;
@@ -79,8 +77,6 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         }
     }
     for (const consumer of current.consumers) {
-        delete consumer.eligible;
-        delete consumer.attempt;
         if (!gateId(consumer.gate) || !uuid(consumer.account) || !uuid(consumer.consumer) || !uuid(consumer.office) ||
         !route(consumer.desk) ||
         typeof consumer.removed !== 'boolean' || typeof consumer.detached !== 'boolean' ||

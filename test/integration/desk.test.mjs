@@ -46,18 +46,6 @@ async function fixture(options = {}) {
         adapters,get executions(){return executions;},get executionContext(){return executionContext;}};
 }
 
-test('Desk state drops obsolete sync eligibility and preserves local Policy',async()=>{
-    const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()},gate=await wire.createIdentity();
-    const office=uuid(),account=uuid(),consumer=uuid(),attempt=uuid();
-    const definition={format:'urn:pde:definition:json-schema:1',document:{description:'Call',inputSchema:{type:'object'}}};
-    const state={version:4,deskId:identity.deskId,attachments:[{office,desk:'echo',label:'Echo',defaultExposition:['call']}],
-        gates:[{gate:gate.id,publicJwk:gate.publicJwk}],gateOrigins:[],consumers:[{gate:gate.id,account,office,desk:'echo',consumer,
-            attempt,policy:[],removed:false,detached:false,eligible:true}]};
-    const desk=createDesk({wire,identity,adapters:[{operations:[{code:'call',definition,execute:async()=>({})}]}],state});
-    assert.equal('eligible' in desk.snapshot().consumers[0],false);
-    assert.deepEqual(desk.listConsumerPolicies()[0].policy,[]);
-});
-
 test('first Discovery initializes Default Exposition and repeated Discovery preserves local edits', async () => {
     const f = await fixture();
     const first = await f.discover();
