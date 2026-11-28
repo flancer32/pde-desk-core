@@ -50,7 +50,7 @@ test('first Discovery initializes Default Exposition and repeated Discovery pres
     const f = await fixture();
     const first = await f.discover();
     assert.equal(first.message.body.ok,true);
-    assert.deepEqual(first.message.body.operations.map((item)=>item.code),['call']);
+    assert.deepEqual(first.message.body.operations.map((/** @type {{code:string}} */ item)=>item.code),['call']);
     const context = f.desk.listConsumerPolicies()[0].context;
     await f.desk.updateConsumerPolicy(context,['call'],[]);
     const repeated = await f.discover();
@@ -89,8 +89,8 @@ test('live Discovery and Invocation use current Desk Policy', async () => {
 });
 
 test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',async()=>{
-    const records=[];
-    const logger={forSource(source){return {debug(){},info(){},warn(message,data){records.push({source,message,data});},error(){}};}};
+    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(){},warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},error(){}};}};
     const f=await fixture({logger});
     await f.discover();
     await f.desk.updateConsumerPolicy(f.desk.listConsumerPolicies()[0].context,['call'],[]);
@@ -149,7 +149,7 @@ test('reattachment creates a fresh Consumer Policy from the new Default Expositi
     await f.desk.attach({office:f.office,desk:'echo',label:'Echo reattached',defaultExposition:['call']});
     f.delivery.communication = 'reattached-channel';
     f.desk.openCommunication(f.delivery);
-    assert.equal((await f.discover(f.context,uuid())).message.body.ok,true);
+    assert.equal((await f.discover(f.context)).message.body.ok,true);
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
 });
 
@@ -187,7 +187,7 @@ test('verified Consumer UUID reaches the Resource and each valid Invocation is p
 
 test('internal dispatch receives the verified originating delivery without changing ExecutionContext', async() => {
     /** @type {any[]} */ const dispatches=[];
-    const f=await fixture({dispatchOperation:async input=>{
+    const f=await fixture({dispatchOperation:async (/** @type {any} */ input)=>{
         dispatches.push(input);
         return {outcome:'execution-success',data:input.arguments,
             evidence:{origin:'desk',effects:'none',reason:'Endpoint completed'}};
@@ -254,7 +254,7 @@ test('Gate trust removal stops execution and reapproval does not restore a Consu
     await f.desk.removeGate(f.gate.id);
     assert.equal(f.desk.snapshot().consumers[0].removed,true);
     await f.desk.trustGate(f.gate.publicJwk);
-    assert.equal((await f.discover(f.context,uuid())).message.body.ok,false);
+    assert.equal((await f.discover(f.context)).message.body.ok,false);
     assert.equal((await f.invoke()).message.body.outcome,'not_executed');
     assert.equal(f.executions,0);
 });

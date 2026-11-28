@@ -187,7 +187,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 'not-executed': 'not_executed', 'unknown-outcome': 'unknown'}))[returned.outcome],
                 source: 'desk', reason: report.reason, ...Object.hasOwn(returned, 'data') ? {result: detach(returned.data)} : {}};
         } catch (error) {
-            const code=typeof error?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:undefined;
+            const failure=/** @type {{code?:unknown}|null|undefined} */ (error);
+            const code=typeof failure?.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(failure.code)?failure.code:undefined;
             log.error('Resource did not provide valid final execution evidence',{stage:'resource.result',messageId:request.id,
                 invocationId:request.body.invocation,operation:request.body.operation,outcome:'unknown',...(code?{code}:{})});
             execution = {outcome: 'unknown', source: 'desk', reason: 'Resource execution did not supply valid final evidence'};
