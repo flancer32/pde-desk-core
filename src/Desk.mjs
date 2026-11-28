@@ -22,6 +22,7 @@ const detach = value => structuredClone(value);
  * @param {any} [deps.state]
  * @param {Pde_Desk_Core_Save} [deps.save]
  * @param {any} [deps.logger]
+ * @param {Pde_Desk_Core_DispatchOperation} [deps.dispatchOperation]
  * @returns {Pde_Desk_Core_Service} */
 function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
     save = async () => {}, dispatchOperation, logger}) {
