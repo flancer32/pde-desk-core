@@ -3,7 +3,9 @@ import '@flancer32/pde-wire';
 export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateKey:CryptoKey};
 export type Delivery = {office:string; desk:string; communication:string};
 export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
-    state?:any; save?:(state:any)=>Promise<void>; logger?:any};
+    state?:any; save?:(state:any)=>Promise<void>; dispatchOperation?:(input:{operation:ResourceAdapter['operations'][number];
+        arguments:import('@flancer32/pde-desk-api').JsonValue;executionContext:import('@flancer32/pde-desk-api').ExecutionContext;
+        delivery:Delivery})=>Promise<import('@flancer32/pde-desk-api').ExecutionResult> | import('@flancer32/pde-desk-api').ExecutionResult; logger?:any};
 export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
 /** Local enrollment is not evidence that Gate OAuth is active. */
 export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumer:string};
@@ -35,6 +37,7 @@ declare global {
     type Pde_Desk_Core_Delivery = Delivery;
     type Pde_Desk_Core_Adapters = readonly ResourceAdapter[];
     type Pde_Desk_Core_Save = (state:any)=>Promise<void>;
+    type Pde_Desk_Core_DispatchOperation = NonNullable<DeskOptions['dispatchOperation']>;
     type Pde_Desk_Core_AsyncAction = () => Promise<any>;
     type Pde_Desk_Core_MessagePromise = Promise<string|undefined>;
     type Pde_Desk_Core_Action = (state:any)=>any;

@@ -185,6 +185,25 @@ test('verified Consumer UUID reaches the Resource and each valid Invocation is p
     assert.equal(f.executions,2);
 });
 
+test('internal dispatch receives the verified originating delivery without changing ExecutionContext', async() => {
+    /** @type {any[]} */ const dispatches=[];
+    const f=await fixture({dispatchOperation:async input=>{
+        dispatches.push(input);
+        return {outcome:'execution-success',data:input.arguments,
+            evidence:{origin:'desk',effects:'none',reason:'Endpoint completed'}};
+    }});
+    await f.discover();
+    const result=await f.invoke();
+    assert.equal(result.message.body.outcome,'success');
+    assert.equal(dispatches.length,1);
+    assert.deepEqual(dispatches[0].delivery,f.delivery);
+    assert.equal(dispatches[0].operation.code,'call');
+    assert.equal('officeId' in dispatches[0].executionContext,false);
+    assert.deepEqual(dispatches[0].executionContext,{invocationId:result.message.body.invocation,
+        consumer:{gateId:f.gate.id,accountId:f.account,consumerId:f.consumer}});
+    assert.equal(f.executions,0,'the worker dispatch path does not execute a Resource module');
+});
+
 test('the active communication is validated and Resource evidence is preserved', async () => {
     const f = await fixture({execute:() => ({outcome:'execution-error',data:{saved:false},
         evidence:{origin:'resource',effects:'confirmed',reason:'Resource reported a write failure'}})});

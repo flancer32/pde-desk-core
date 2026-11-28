@@ -24,10 +24,11 @@ const detach = value => structuredClone(value);
  * @param {any} [deps.logger]
  * @returns {Pde_Desk_Core_Service} */
 function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
-    save = async () => {},logger}) {
+    save = async () => {}, dispatchOperation, logger}) {
     if (!uuid(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
-        identity.publicJwk.d !== undefined || !wire) throw Error('Invalid Desk capabilities');
+        identity.publicJwk.d !== undefined || !wire || dispatchOperation !== undefined && typeof dispatchOperation !== 'function')
+        throw Error('Invalid Desk capabilities');
     const operations = new Map();
     for (const adapter of adapters) for (const operation of adapter.operations) {
         if (!route(operation.code) || operations.has(operation.code) || typeof operation.execute !== 'function' ||
@@ -171,7 +172,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             // No asynchronous gap between the final local Policy decision and Resource initiation.
             const consumer = Object.freeze({gateId: c.gate, accountId: c.account, consumerId: c.consumer});
             const executionContext = Object.freeze({invocationId: request.body.invocation, consumer});
-            const returned = await operation.execute(detach(request.body.arguments), executionContext);
+            const returned = dispatchOperation
+                ? await dispatchOperation({operation, arguments:detach(request.body.arguments), executionContext, delivery})
+                : await operation.execute(detach(request.body.arguments), executionContext);
             const report = returned?.evidence;
             if (!['execution-success', 'execution-error', 'not-executed', 'unknown-outcome'].includes(returned?.outcome) ||
                 !report || !['desk','resource','unknown'].includes(report.origin) || typeof report.reason !== 'string' || !report.reason.trim() ||
