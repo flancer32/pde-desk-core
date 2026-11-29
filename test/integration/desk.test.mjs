@@ -158,6 +158,7 @@ test('Office revoke is conditional on the relationship revision and cannot remov
     const revision = f.desk.snapshot().attachments.find(item=>item.office===f.office).relationshipRevision;
     await assert.rejects(f.desk.detach(f.office,{expectedRelationshipRevision:revision+1}),/relationship changed/);
     assert.ok(f.desk.snapshot().attachments.some(item=>item.office===f.office));
+    assert.equal((await f.discover()).message.body.ok,true,'stale revoke preserved the live channel');
     await f.desk.detach(f.office,{expectedRelationshipRevision:revision});
     assert.equal(f.desk.snapshot().attachments.some(item=>item.office===f.office),false);
 });
@@ -314,6 +315,34 @@ test('attachment and Gate trust guards run inside the serialized persistence com
     trustCurrent=false;pauseAgain.release();await removing;
     await assert.rejects(staleTrust,/attempt is no longer current/);
     assert.equal(desk.snapshot().gates.length,0,'stale queued Gate trust did not commit');
+});
+
+test('a Gate approval captured before revoke cannot restore the old Gate state',async()=>{
+    const baseWire=createWire({crypto:globalThis.crypto});
+    const gate=await baseWire.createIdentity();
+    let releaseThumbprint=()=>{};
+    let thumbprintStarted=()=>{};
+    let delayed=false;
+    const started=new Promise(resolve=>{thumbprintStarted=resolve;});
+    const barrier=new Promise(resolve=>{releaseThumbprint=resolve;});
+    const wire={...baseWire,async thumbprint(publicJwk){
+        if (delayed && publicJwk.x===gate.publicJwk.x) {delayed=false;thumbprintStarted();await barrier;}
+        return baseWire.thumbprint(publicJwk);
+    }};
+    const identity={...await wire.createIdentity(),deskId:uuid()};
+    const desk=createDesk({wire,identity,adapters:[]});
+    const office=uuid();
+    await desk.attach({office,desk:'echo',label:'Echo'});
+    await desk.trustGate(gate.publicJwk);
+    const before=desk.snapshot();
+    delayed=true;
+    const stale=desk.trustGate(gate.publicJwk,{confirmed:true,expectedGateState:before});
+    await started;
+    await desk.removeGate(gate.id);
+    releaseThumbprint();
+    await assert.rejects(stale,/Gate state changed/);
+    assert.equal(desk.snapshot().gates.some(item=>item.gate===gate.id),false);
+    assert.equal(desk.snapshot().gateHistory.at(-1).state,'removed');
 });
 
 test('an Invocation waiting on persistence rechecks Gate trust before execution', async () => {

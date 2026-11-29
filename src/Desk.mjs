@@ -56,6 +56,27 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     const latestHistory=(rows,match)=>rows.filter(match).sort((a,b)=>b.generation-a.generation)[0];
     /** @param {Object} rows @param {Object} match @returns {number} */
     const nextHistoryGeneration=(rows,match)=>Math.max(0,...rows.filter(match).map(a=>a.generation))+1;
+    /**
+     * Return the Gate-owned state which an approval must not silently cross.
+     * The projection deliberately includes the exact origin binding and the
+     * relevant tombstone generations; a matching key alone is not continuity.
+     * @param {any} state @param {string} gate @param {string} [origin]
+     * @returns {any}
+     */
+    const gateState = (state, gate, origin) => {
+        const exactOrigin = origin ?? null;
+        const record = state.gates?.find((/** @type {any} */ item) => item.gate === gate);
+        const mapping = origin === undefined ? undefined : state.gateOrigins?.find((/** @type {any} */ item) => item.origin === origin);
+        const exactHistory = latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.gate === gate && item.origin === exactOrigin);
+        const identityHistory = latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.gate === gate);
+        const originHistory = origin === undefined ? undefined : latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.origin === origin);
+        return {
+            gate, origin: exactOrigin, publicJwk: record?.publicJwk ?? null, mappedGate: mapping?.gate ?? null,
+            exactHistory: exactHistory ? {generation:exactHistory.generation,state:exactHistory.state} : null,
+            identityHistory: identityHistory ? {generation:identityHistory.generation,state:identityHistory.state} : null,
+            originHistory: originHistory ? {generation:originHistory.generation,state:originHistory.state} : null,
+        };
+    };
     for(const item of current.attachmentHistory)if(!uuid(item.office)||!route(item.desk)||!Number.isSafeInteger(item.generation)||item.generation<1||
         !['active','removed'].includes(item.state))throw Error('Invalid Office attachment history');
     for(const item of current.gateHistory)if(!gateId(item.gate)||item.origin!==null&&typeof item.origin!=='string'||
@@ -284,13 +305,18 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             if (options.expectedRelationshipRevision !== undefined &&
                 (!Number.isSafeInteger(options.expectedRelationshipRevision) || options.expectedRelationshipRevision < 0))
                 throw Error('Invalid expected relationship revision');
-            // Stop new traffic before durable removal.
-            channels.delete(office);
-            return commit(next => {
+            // The channel is closed only after the conditional revision check
+            // inside the serialized commit. A stale revoke must not tear down
+            // a newer attachment's live channel.
+            let removedChannel;
+            try {
+                return await commit(next => {
                 const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office);
                 if (options.expectedRelationshipRevision !== undefined &&
                     (!attachment || attachment.relationshipRevision !== options.expectedRelationshipRevision))
                     throw Error('Office attachment relationship changed');
+                removedChannel=channels.get(office);
+                channels.delete(office);
                 if(attachment)next.attachmentHistory.push({office,desk:attachment.desk,generation:nextHistoryGeneration(next.attachmentHistory,
                     (/** @type {any} */ item)=>item.office===office),state:'removed'});
                 next.attachments = next.attachments.filter((/** @type {any} */ a) => a.office !== office);
@@ -298,13 +324,20 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     consumer.removed = true;
                     consumer.detached = true;
                 }
-            });
+                });
+            } catch (error) {
+                // Persistence failure leaves the old durable attachment in
+                // place. Restore its channel only when nobody replaced it.
+                if (removedChannel && !channels.has(office)) channels.set(office, removedChannel);
+                throw error;
+            }
         },
         /** @param {JsonWebKey} publicJwk @param {Pde_Desk_Core_GateTrustOptions} [options] @returns {Promise<string>} */
         async trustGate(publicJwk, options = undefined) {
             const gate = await wire.thumbprint(publicJwk);
             const origin = options?.origin;
             const expectedAttachment = options?.expectedAttachment;
+            const expectedGateState = options?.expectedGateState;
             const validateCurrent=options?.validateCurrent;
             if(validateCurrent!==undefined&&typeof validateCurrent!=='function')throw Error('Invalid Desk Gate trust guard');
             if (origin !== undefined) {
@@ -316,8 +349,14 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             if (expectedAttachment !== undefined && (!identifier(expectedAttachment?.office) || !route(expectedAttachment?.desk) ||
                 !Number.isSafeInteger(expectedAttachment?.relationshipRevision) || expectedAttachment.relationshipRevision < 0))
                 throw Error('Invalid expected Desk attachment');
+            if (expectedGateState !== undefined && (!Array.isArray(expectedGateState?.gates) ||
+                !Array.isArray(expectedGateState?.gateHistory) || !Array.isArray(expectedGateState?.gateOrigins)))
+                throw Error('Invalid expected Desk Gate state');
             await commit(next => {
                 if(validateCurrent&&validateCurrent()!==true)throw Error('Desk Gate trust attempt is no longer current');
+                if (expectedGateState && JSON.stringify(gateState(next,gate,origin)) !==
+                    JSON.stringify(gateState(expectedGateState,gate,origin)))
+                    throw Error('Desk Gate state changed before trust commit');
                 if (expectedAttachment && !next.attachments.some((/** @type {any} */ record) => record.office === expectedAttachment.office &&
                     record.desk === expectedAttachment.desk && record.relationshipRevision === expectedAttachment.relationshipRevision))
                     throw Error('Desk attachment changed');
