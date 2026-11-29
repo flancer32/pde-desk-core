@@ -222,14 +222,17 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             });
         },
         /** @param {any} input */
-        async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, confirmed = false, defaultExposition: exposition = initial}) {
+        async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, confirmed = false, validateCurrent,
+            defaultExposition: exposition = initial}) {
             if (!identifier(office) || !route(desk) || !identifier(label)) throw Error('Invalid attachment');
+            if(validateCurrent!==undefined&&typeof validateCurrent!=='function')throw Error('Invalid Desk attachment guard');
             if (expectedAttachmentRevision !== undefined && (!Number.isSafeInteger(expectedAttachmentRevision) || expectedAttachmentRevision < 0))
                 throw Error('Invalid expected attachment revision');
             if (officePublicJwk !== undefined && (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
                 typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
             const policy = codes(exposition);
             return commit(next => {
+                if(validateCurrent&&validateCurrent()!==true)throw Error('Desk attachment attempt is no longer current');
                 if (expectedAttachmentRevision !== undefined && next.attachmentRevision !== expectedAttachmentRevision)
                     throw Error('Office attachment state changed');
                 if (next.attachments.some((/** @type {any} */ a) => a.office === office)) throw Error('Office already attached');
@@ -247,13 +250,14 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 return next.attachmentRevision;
             });
         },
-        /** @param {string} office @param {JsonWebKey} officePublicJwk @param {number} relationshipRevision */
-        async bindOfficeKey(office, officePublicJwk, relationshipRevision) {
+        /** @param {string} office @param {JsonWebKey} officePublicJwk @param {number} relationshipRevision @param {()=>boolean} [validateCurrent] */
+        async bindOfficeKey(office, officePublicJwk, relationshipRevision, validateCurrent) {
             if (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
                 typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined ||
                 !Number.isSafeInteger(relationshipRevision) || relationshipRevision < 0)
                 throw Error('Invalid Office attachment key or revision');
             return commit(next => {
+                if(validateCurrent&&validateCurrent()!==true)throw Error('Desk Office binding attempt is no longer current');
                 const attachment = next.attachments.find((/** @type {any} */ a) => a.office === office);
                 if (!attachment) throw Error('Unknown attachment');
                 if (attachment.relationshipRevision !== relationshipRevision)
@@ -288,6 +292,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             const gate = await wire.thumbprint(publicJwk);
             const origin = options?.origin;
             const expectedAttachment = options?.expectedAttachment;
+            const validateCurrent=options?.validateCurrent;
+            if(validateCurrent!==undefined&&typeof validateCurrent!=='function')throw Error('Invalid Desk Gate trust guard');
             if (origin !== undefined) {
                 let url;
                 try {url = new URL(origin);} catch {throw Error('Invalid Gate origin');}
@@ -298,6 +304,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 !Number.isSafeInteger(expectedAttachment?.relationshipRevision) || expectedAttachment.relationshipRevision < 0))
                 throw Error('Invalid expected Desk attachment');
             await commit(next => {
+                if(validateCurrent&&validateCurrent()!==true)throw Error('Desk Gate trust attempt is no longer current');
                 if (expectedAttachment && !next.attachments.some((/** @type {any} */ record) => record.office === expectedAttachment.office &&
                     record.desk === expectedAttachment.desk && record.relationshipRevision === expectedAttachment.relationshipRevision))
                     throw Error('Desk attachment changed');

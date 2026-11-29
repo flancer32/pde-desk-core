@@ -6,16 +6,16 @@ export type DeskOptions = {wire:any; identity:Identity; adapters:readonly Resour
     state?:any; save?:(state:any)=>Promise<void>; dispatchOperation?:(input:{operation:ResourceAdapter['operations'][number];
         arguments:import('@flancer32/pde-desk-api').JsonValue;executionContext:import('@flancer32/pde-desk-api').ExecutionContext;
         delivery:Delivery})=>Promise<import('@flancer32/pde-desk-api').ExecutionResult> | import('@flancer32/pde-desk-api').ExecutionResult; logger?:any};
-export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number}};
+export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number};validateCurrent?:()=>boolean};
 /** Local enrollment is not evidence that Gate OAuth is active. */
 export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumer:string};
 export type ConsumerPolicy = {context:PolicyContext; officeLabel:string; enrollmentStatus:'enrolled';
     gateOAuthStatus:'unknown'; policy:string[]};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
-    attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;defaultExposition?:string[]}):Promise<number>;
+    attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;validateCurrent?:()=>boolean;defaultExposition?:string[]}):Promise<number>;
     /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */
-    bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number):Promise<number>;
+    bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number,validateCurrent?:()=>boolean):Promise<number>;
     detach(office:string):Promise<any>; trustGate(publicJwk:JsonWebKey,options?:GateTrustOptions):Promise<string>; removeGate(gate:string):Promise<any>;
     setDefaultExposition(office:string,codes:string[]):Promise<any>;
     /** Detached local enrollments; does not establish Gate OAuth activity or confer authority. */

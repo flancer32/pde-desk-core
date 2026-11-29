@@ -277,6 +277,36 @@ test('Gate tombstones require explicit approval across Gate ID and origin substi
         'a current explicitly reenrolled identity reconnects without repeated approval');
 });
 
+test('attachment and Gate trust guards run inside the serialized persistence commit',async()=>{
+    const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()};
+    let holdSave=false,entered=()=>{},release=()=>{},saveBarrier=Promise.resolve();
+    const desk=createDesk({wire,identity,adapters:[],defaultExposition:[],save:async()=>{if(holdSave){holdSave=false;entered();await saveBarrier;}}});
+    const pauseSave=()=>{holdSave=true;let started;const enteredSave=new Promise(resolve=>{started=resolve;});
+        saveBarrier=new Promise(resolve=>{release=resolve;});entered=started;return {started:enteredSave,release:()=>release()};};
+    const pause=pauseSave();
+    const first=desk.attach({office:uuid(),desk:'first',label:'First'});
+    await pause.started;
+    let attachmentCurrent=true;
+    const staleAttachment=desk.attach({office:uuid(),desk:'stale',label:'Stale',validateCurrent:()=>attachmentCurrent});
+    attachmentCurrent=false;pause.release();await first;
+    await assert.rejects(staleAttachment,/attempt is no longer current/);
+    assert.equal(desk.snapshot().attachments.length,1,'stale queued attachment did not commit');
+
+    const record=desk.snapshot().attachments[0],pauseBinding=pauseSave();
+    const blocker=desk.attach({office:uuid(),desk:'blocker',label:'Blocker'});await pauseBinding.started;
+    const office=await wire.createIdentity();let bindingCurrent=true;
+    const binding=desk.bindOfficeKey(record.office,office.publicJwk,record.relationshipRevision,()=>bindingCurrent);
+    bindingCurrent=false;pauseBinding.release();await blocker;
+    await assert.rejects(binding,/attempt is no longer current/);
+    assert.equal(desk.snapshot().attachments[0].officePublicJwk,undefined,'expired Office key binding did not commit');
+
+    const pauseAgain=pauseSave();const removing=desk.setDefaultExposition(desk.snapshot().attachments[1].office,[]);await pauseAgain.started;
+    let trustCurrent=true;const staleTrust=desk.trustGate((await wire.createIdentity()).publicJwk,{origin:'https://gate.example',validateCurrent:()=>trustCurrent});
+    trustCurrent=false;pauseAgain.release();await removing;
+    await assert.rejects(staleTrust,/attempt is no longer current/);
+    assert.equal(desk.snapshot().gates.length,0,'stale queued Gate trust did not commit');
+});
+
 test('an Invocation waiting on persistence rechecks Gate trust before execution', async () => {
     let holdSave = false;
     /** @type {() => void} */ let releaseSave = () => {};
