@@ -163,6 +163,30 @@ test('Office revoke is conditional on the relationship revision and cannot remov
     assert.equal(f.desk.snapshot().attachments.some(item=>item.office===f.office),false);
 });
 
+test('detach persistence failure does not resurrect an explicitly closed channel', async () => {
+    let holdSave=false, saveStarted=()=>{}, releaseSave=()=>{};
+    const saveReady=new Promise(resolve=>{saveStarted=resolve;}), saveBarrier=new Promise(resolve=>{releaseSave=resolve;});
+    const f=await fixture({async save(){if (holdSave) {holdSave=false;saveStarted();await saveBarrier;throw Error('persistence failed');}}});
+    holdSave=true;
+    const removing=f.desk.detach(f.office);
+    await saveReady;
+    f.desk.closeCommunication(f.delivery);
+    releaseSave();
+    await assert.rejects(removing, /save|persistence|closed/i);
+    assert.ok(f.desk.snapshot().attachments.some(item=>item.office===f.office));
+    await assert.rejects(f.discover(), /Stale or unauthenticated attachment channel/);
+});
+
+test('legacy v4 state without gateOrigins upgrades to a guard-safe v5 snapshot', async () => {
+    const wire=createWire({crypto:globalThis.crypto}),gate=await wire.createIdentity(),identity={...await wire.createIdentity(),deskId:uuid()};
+    const state={version:4,deskId:identity.deskId,attachments:[],gates:[],consumers:[]};
+    const desk=createDesk({wire,identity,adapters:[],state});
+    assert.equal(desk.snapshot().version,5);
+    assert.deepEqual(desk.snapshot().gateOrigins,[]);
+    await desk.trustGate(gate.publicJwk,{origin:'https://gate.example',expectedGateState:desk.snapshot()});
+    assert.equal(desk.snapshot().gateOrigins.length,1);
+});
+
 test('manual cleanup removes a stale relationship and a new Consumer gets its own Policy', async () => {
     const f = await fixture();
     await f.discover();

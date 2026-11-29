@@ -48,7 +48,11 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     };
     let current = state === null ? {version:5,deskId:identity.deskId,historyMode:historyMode??'complete',attachmentHistory:[],gateHistory:[],
         attachments:[],gates:[],gateOrigins:[],consumers:[]} : detach(state);
-    if (current.version===4) current={...current,version:5,historyMode:'legacy-unknown',attachmentHistory:[],gateHistory:[]};
+    if (current.version===4) current={...current,version:5,historyMode:'legacy-unknown',attachmentHistory:[],gateHistory:[],
+        // v4 did not require the optional origin index.  Materialize the
+        // empty index during the upgrade so snapshots can safely cross the
+        // serialized trust-commit guard.
+        gateOrigins:current.gateOrigins===undefined ? [] : current.gateOrigins};
     if (current.version !== 5 || !['complete','legacy-unknown'].includes(current.historyMode) ||
         !Array.isArray(current.attachmentHistory)||!Array.isArray(current.gateHistory)||current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
@@ -145,7 +149,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     /** @param {Pde_Desk_Core_Delivery} delivery @returns {Pde_Desk_Core_Channel} */
     const channelAt = delivery => {
         const channel = channels.get(delivery.office);
-        if (!attachmentAt(delivery) || !channel || channel.communication !== delivery.communication || channel.desk !== delivery.desk)
+        if (!attachmentAt(delivery) || !channel || channel.state !== 'open' || channel.communication !== delivery.communication || channel.desk !== delivery.desk)
             throw Error('Stale or unauthenticated attachment channel');
         return channel;
     };
@@ -310,13 +314,13 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             // a newer attachment's live channel.
             let removedChannel;
             try {
-                return await commit(next => {
+                const result = await commit(next => {
                 const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office);
                 if (options.expectedRelationshipRevision !== undefined &&
                     (!attachment || attachment.relationshipRevision !== options.expectedRelationshipRevision))
                     throw Error('Office attachment relationship changed');
                 removedChannel=channels.get(office);
-                channels.delete(office);
+                if (removedChannel) removedChannel.state='detaching';
                 if(attachment)next.attachmentHistory.push({office,desk:attachment.desk,generation:nextHistoryGeneration(next.attachmentHistory,
                     (/** @type {any} */ item)=>item.office===office),state:'removed'});
                 next.attachments = next.attachments.filter((/** @type {any} */ a) => a.office !== office);
@@ -324,11 +328,18 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     consumer.removed = true;
                     consumer.detached = true;
                 }
+                return removedChannel;
                 });
+                if (removedChannel && channels.get(office) === removedChannel) channels.delete(office);
+                return result;
             } catch (error) {
                 // Persistence failure leaves the old durable attachment in
-                // place. Restore its channel only when nobody replaced it.
-                if (removedChannel && !channels.has(office)) channels.set(office, removedChannel);
+                // place. Restore its channel only when its lifecycle was not
+                // explicitly closed while the save was pending and nobody
+                // replaced it.
+                if (removedChannel && removedChannel.state === 'detaching' && !channels.has(office)) {
+                    removedChannel.state='open';channels.set(office, removedChannel);
+                }
                 throw error;
             }
         },
@@ -425,11 +436,14 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         /** @param {Pde_Desk_Core_Delivery} delivery */
         openCommunication({office, desk, communication}) {
             if (!identifier(communication) || !attachmentAt({office, desk, communication})) throw Error('Attachment approval required');
-            channels.set(office, {communication, desk});
+            const previous=channels.get(office);
+            if (previous) previous.state='replaced';
+            channels.set(office, {communication, desk, state:'open'});
         },
         /** @param {{office:string;communication:string}} delivery */
         closeCommunication({office, communication}) {
-            if (channels.get(office)?.communication === communication) channels.delete(office);
+            const channel=channels.get(office);
+            if (channel?.communication === communication) {channel.state='closed';channels.delete(office);}
         },
         /** @param {string} compact @param {Pde_Desk_Core_Delivery} delivery @returns {Pde_Desk_Core_MessagePromise} */
         async receive(compact, delivery) {
