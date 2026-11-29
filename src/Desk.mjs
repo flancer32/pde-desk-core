@@ -307,7 +307,11 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     if (mapped && mapped.gate !== gate) throw Error('Gate origin identity changed');
                 }
                 const history=latestHistory(next.gateHistory,(/** @type {any} */ item)=>item.gate===gate&&item.origin===(origin??null));
-                if(history?.state==='removed'&&options?.confirmed!==true)throw Error('Gate relationship requires explicit reenrollment');
+                const exactHistoryExists=next.gateHistory.some((/** @type {any} */ item)=>item.gate===gate&&item.origin===(origin??null));
+                const gateIdentityKnown=next.gateHistory.some((/** @type {any} */ item)=>item.gate===gate);
+                const gateOriginKnown=origin!==undefined&&next.gateHistory.some((/** @type {any} */ item)=>item.origin===origin);
+                if((history?.state==='removed'||(!exactHistoryExists&&(gateIdentityKnown||gateOriginKnown)))&&options?.confirmed!==true)
+                    throw Error('Gate relationship requires explicit reenrollment');
                 if(history?.state==='active'&&!next.gates.some((/** @type {any} */ item)=>item.gate===gate))
                     throw Error('Gate relationship history is inconsistent');
                 const existing = next.gates.find((/** @type {any} */ g) => g.gate === gate);

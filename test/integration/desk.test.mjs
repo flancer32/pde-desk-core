@@ -260,6 +260,23 @@ test('Gate trust removal stops execution and reapproval does not restore a Consu
     assert.equal(f.executions,0);
 });
 
+test('Gate tombstones require explicit approval across Gate ID and origin substitution',async()=>{
+    const f=await fixture(),origin='https://gate.example';
+    await f.desk.trustGate(f.gate.publicJwk,{origin,confirmed:true});
+    await assert.rejects(f.desk.trustGate(f.gate.publicJwk,{origin:'https://other-gate.example'}),/explicit reenrollment/,
+        'a known Gate identity cannot be associated with a new origin without explicit confirmation');
+    await f.desk.removeGate(f.gate.id);
+    await assert.rejects(f.desk.trustGate(f.gate.publicJwk,{origin:'https://other-gate.example'}),/explicit reenrollment/,
+        'a removed Gate identity cannot bypass its tombstone by claiming another origin');
+    const replacement=await f.wire.createIdentity();
+    await assert.rejects(f.desk.trustGate(replacement.publicJwk,{origin}),/explicit reenrollment/,
+        'a new Gate key cannot bypass the removed binding at the known origin');
+    const gate=await f.desk.trustGate(replacement.publicJwk,{origin,confirmed:true});
+    assert.equal(gate,await f.wire.thumbprint(replacement.publicJwk));
+    assert.equal(await f.desk.trustGate(replacement.publicJwk,{origin}),gate,
+        'a current explicitly reenrolled identity reconnects without repeated approval');
+});
+
 test('an Invocation waiting on persistence rechecks Gate trust before execution', async () => {
     let holdSave = false;
     /** @type {() => void} */ let releaseSave = () => {};
