@@ -70,6 +70,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         if (attachment.officePublicJwk !== undefined && (attachment.officePublicJwk?.kty !== 'OKP' ||
             attachment.officePublicJwk?.crv !== 'Ed25519' || typeof attachment.officePublicJwk.x !== 'string' ||
             attachment.officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
+        if (attachment.officeFingerprint !== undefined && (typeof attachment.officeFingerprint !== 'string' || !attachment.officeFingerprint))
+            throw Error('Invalid Office attachment fingerprint');
         if (attachment.relationshipRevision === undefined) attachment.relationshipRevision = 0;
         if (!Number.isSafeInteger(attachment.relationshipRevision) || attachment.relationshipRevision < 0 ||
             attachment.relationshipRevision > current.attachmentRevision) throw Error('Invalid relationship revision');
@@ -233,6 +235,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             if (officePublicJwk !== undefined && (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
                 typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
             const policy = codes(exposition);
+            const officeFingerprint = officePublicJwk ? await wire.thumbprint(officePublicJwk) : undefined;
             return commit(next => {
                 if(validateCurrent&&validateCurrent()!==true)throw Error('Desk attachment attempt is no longer current');
                 if (expectedAttachmentRevision !== undefined && next.attachmentRevision !== expectedAttachmentRevision)
@@ -246,7 +249,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 next.consumers = next.consumers.filter((/** @type {any} */ consumer) =>
                     !(consumer.office === office && consumer.detached));
                 next.attachments.push({office, desk, label, ...(origin!==undefined ? {origin} : {}), relationshipRevision:next.attachmentRevision,
-                    ...(officePublicJwk ? {officePublicJwk:detach(officePublicJwk)} : {}), defaultExposition: policy});
+                    ...(officePublicJwk ? {officePublicJwk:detach(officePublicJwk),officeFingerprint} : {}), defaultExposition: policy});
                 next.attachmentHistory.push({office,desk,generation:nextHistoryGeneration(next.attachmentHistory,
                     (/** @type {any} */ item)=>item.office===office),state:'active'});
                 return next.attachmentRevision;
@@ -258,6 +261,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined ||
                 !Number.isSafeInteger(relationshipRevision) || relationshipRevision < 0)
                 throw Error('Invalid Office attachment key or revision');
+            const officeFingerprint=await wire.thumbprint(officePublicJwk);
             return commit(next => {
                 if(validateCurrent&&validateCurrent()!==true)throw Error('Desk Office binding attempt is no longer current');
                 const attachment = next.attachments.find((/** @type {any} */ a) => a.office === office);
@@ -268,6 +272,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     attachment.officePublicJwk.crv !== officePublicJwk.crv || attachment.officePublicJwk.kty !== officePublicJwk.kty))
                     throw Error('Office attachment key replacement requires a new relationship');
                 attachment.officePublicJwk = detach(officePublicJwk);
+                attachment.officeFingerprint = officeFingerprint;
                 if(!next.attachmentHistory.some((/** @type {any} */ item)=>item.office===office&&item.state==='active'))
                     next.attachmentHistory.push({office,desk:attachment.desk,generation:nextHistoryGeneration(next.attachmentHistory,
                         (/** @type {any} */ item)=>item.office===office),state:'active'});
