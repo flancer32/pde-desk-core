@@ -20,11 +20,12 @@ const detach = value => structuredClone(value);
  * @param {Pde_Desk_Core_Adapters} deps.adapters
  * @param {Pde_Desk_Core_Codes} [deps.defaultExposition]
  * @param {any} [deps.state]
+ * @param {string} [deps.historyMode]
  * @param {Pde_Desk_Core_Save} [deps.save]
  * @param {any} [deps.logger]
  * @param {Pde_Desk_Core_DispatchOperation} [deps.dispatchOperation]
  * @returns {Pde_Desk_Core_Service} */
-function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
+function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null, historyMode,
     save = async () => {}, dispatchOperation, logger}) {
     if (!uuid(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
@@ -45,9 +46,21 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             value.some(code => !operations.has(code))) throw Error('Invalid local Policy');
         return [...value].sort();
     };
-    let current = state === null ? {version: 4, deskId: identity.deskId, attachments: [], gates: [], gateOrigins: [], consumers: []} : detach(state);
-    if (current.version !== 4 || current.deskId !== identity.deskId ||
+    let current = state === null ? {version:5,deskId:identity.deskId,historyMode:historyMode??'complete',attachmentHistory:[],gateHistory:[],
+        attachments:[],gates:[],gateOrigins:[],consumers:[]} : detach(state);
+    if (current.version===4) current={...current,version:5,historyMode:'legacy-unknown',attachmentHistory:[],gateHistory:[]};
+    if (current.version !== 5 || !['complete','legacy-unknown'].includes(current.historyMode) ||
+        !Array.isArray(current.attachmentHistory)||!Array.isArray(current.gateHistory)||current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
+    /** @param {Object} rows @param {Object} match @returns {Object} */
+    const latestHistory=(rows,match)=>rows.filter(match).sort((a,b)=>b.generation-a.generation)[0];
+    /** @param {Object} rows @param {Object} match @returns {number} */
+    const nextHistoryGeneration=(rows,match)=>Math.max(0,...rows.filter(match).map(a=>a.generation))+1;
+    for(const item of current.attachmentHistory)if(!uuid(item.office)||!route(item.desk)||!Number.isSafeInteger(item.generation)||item.generation<1||
+        !['active','removed'].includes(item.state))throw Error('Invalid Office attachment history');
+    for(const item of current.gateHistory)if(!gateId(item.gate)||item.origin!==null&&typeof item.origin!=='string'||
+        !Number.isSafeInteger(item.generation)||item.generation<1||!['active','removed'].includes(item.state))
+        throw Error('Invalid Gate trust history');
     if (current.attachmentRevision === undefined) current.attachmentRevision = 0;
     if (!Number.isSafeInteger(current.attachmentRevision) || current.attachmentRevision < 0) throw Error('Invalid attachment revision');
     // Stored records are local authority, never transport assertions; reject malformed records.
@@ -209,7 +222,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             });
         },
         /** @param {any} input */
-        async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, defaultExposition: exposition = initial}) {
+        async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, confirmed = false, defaultExposition: exposition = initial}) {
             if (!identifier(office) || !route(desk) || !identifier(label)) throw Error('Invalid attachment');
             if (expectedAttachmentRevision !== undefined && (!Number.isSafeInteger(expectedAttachmentRevision) || expectedAttachmentRevision < 0))
                 throw Error('Invalid expected attachment revision');
@@ -220,12 +233,17 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 if (expectedAttachmentRevision !== undefined && next.attachmentRevision !== expectedAttachmentRevision)
                     throw Error('Office attachment state changed');
                 if (next.attachments.some((/** @type {any} */ a) => a.office === office)) throw Error('Office already attached');
+                const history=latestHistory(next.attachmentHistory,(/** @type {any} */ item)=>item.office===office);
+                if (history?.state==='removed' && confirmed!==true) throw Error('Office relationship requires explicit reenrollment');
+                if (history?.state==='active') throw Error('Office relationship history is inconsistent');
                 if (next.attachmentRevision === Number.MAX_SAFE_INTEGER) throw Error('Attachment revision exhausted');
                 next.attachmentRevision++;
                 next.consumers = next.consumers.filter((/** @type {any} */ consumer) =>
                     !(consumer.office === office && consumer.detached));
                 next.attachments.push({office, desk, label, relationshipRevision:next.attachmentRevision,
                     ...(officePublicJwk ? {officePublicJwk:detach(officePublicJwk)} : {}), defaultExposition: policy});
+                next.attachmentHistory.push({office,desk,generation:nextHistoryGeneration(next.attachmentHistory,
+                    (/** @type {any} */ item)=>item.office===office),state:'active'});
                 return next.attachmentRevision;
             });
         },
@@ -244,6 +262,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     attachment.officePublicJwk.crv !== officePublicJwk.crv || attachment.officePublicJwk.kty !== officePublicJwk.kty))
                     throw Error('Office attachment key replacement requires a new relationship');
                 attachment.officePublicJwk = detach(officePublicJwk);
+                if(!next.attachmentHistory.some((/** @type {any} */ item)=>item.office===office&&item.state==='active'))
+                    next.attachmentHistory.push({office,desk:attachment.desk,generation:nextHistoryGeneration(next.attachmentHistory,
+                        (/** @type {any} */ item)=>item.office===office),state:'active'});
                 return attachment.relationshipRevision;
             });
         },
@@ -252,6 +273,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             // Stop new traffic before durable removal.
             channels.delete(office);
             return commit(next => {
+                const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office);
+                if(attachment)next.attachmentHistory.push({office,desk:attachment.desk,generation:nextHistoryGeneration(next.attachmentHistory,
+                    (/** @type {any} */ item)=>item.office===office),state:'removed'});
                 next.attachments = next.attachments.filter((/** @type {any} */ a) => a.office !== office);
                 for (const consumer of next.consumers) if (consumer.office === office) {
                     consumer.removed = true;
@@ -282,15 +306,25 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     const mapped = next.gateOrigins.find((/** @type {any} */ record) => record.origin === origin);
                     if (mapped && mapped.gate !== gate) throw Error('Gate origin identity changed');
                 }
+                const history=latestHistory(next.gateHistory,(/** @type {any} */ item)=>item.gate===gate&&item.origin===(origin??null));
+                if(history?.state==='removed'&&options?.confirmed!==true)throw Error('Gate relationship requires explicit reenrollment');
+                if(history?.state==='active'&&!next.gates.some((/** @type {any} */ item)=>item.gate===gate))
+                    throw Error('Gate relationship history is inconsistent');
                 const existing = next.gates.find((/** @type {any} */ g) => g.gate === gate);
                 if (!existing) next.gates.push({gate, publicJwk: detach(publicJwk)});
                 if (origin !== undefined && !next.gateOrigins.some((/** @type {any} */ record) => record.origin === origin))
                     next.gateOrigins.push({origin,gate});
+                if(history?.state!=='active')next.gateHistory.push({gate,origin:origin??null,generation:nextHistoryGeneration(next.gateHistory,
+                    (/** @type {any} */ item)=>item.gate===gate&&item.origin===(origin??null)),state:'active'});
             });
             return gate;
         },
         /** @param {string} gate */
         async removeGate(gate) {return commit(next => {
+            const origins=next.gateOrigins?.filter((/** @type {any} */ record)=>record.gate===gate).map((/** @type {any} */ record)=>record.origin)??[];
+            if(!origins.length)origins.push(null);
+            for(const origin of origins)next.gateHistory.push({gate,origin,generation:nextHistoryGeneration(next.gateHistory,
+                (/** @type {any} */ item)=>item.gate===gate&&item.origin===origin),state:'removed'});
             next.gates = next.gates.filter((/** @type {any} */ g) => g.gate !== gate);
             if (next.gateOrigins) next.gateOrigins = next.gateOrigins.filter((/** @type {any} */ record) => record.gate !== gate);
             // A later trust of this key must not restore Consumer Access enrolled under it.

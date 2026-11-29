@@ -146,7 +146,7 @@ test('reattachment creates a fresh Consumer Policy from the new Default Expositi
     await f.discover();
     await f.desk.updateConsumerPolicy(f.desk.listConsumerPolicies()[0].context,['call'],[]);
     await f.desk.detach(f.office);
-    await f.desk.attach({office:f.office,desk:'echo',label:'Echo reattached',defaultExposition:['call']});
+    await f.desk.attach({office:f.office,desk:'echo',label:'Echo reattached',confirmed:true,defaultExposition:['call']});
     f.delivery.communication = 'reattached-channel';
     f.desk.openCommunication(f.delivery);
     assert.equal((await f.discover(f.context)).message.body.ok,true);
@@ -253,7 +253,8 @@ test('Gate trust removal stops execution and reapproval does not restore a Consu
     await f.discover();
     await f.desk.removeGate(f.gate.id);
     assert.equal(f.desk.snapshot().consumers[0].removed,true);
-    await f.desk.trustGate(f.gate.publicJwk);
+    await assert.rejects(f.desk.trustGate(f.gate.publicJwk),/explicit reenrollment/);
+    await f.desk.trustGate(f.gate.publicJwk,{confirmed:true});
     assert.equal((await f.discover(f.context)).message.body.ok,false);
     assert.equal((await f.invoke()).message.body.outcome,'not_executed');
     assert.equal(f.executions,0);

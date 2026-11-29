@@ -5,7 +5,8 @@ const createDesk = Desk({wire:/** @type {any} */ ({})});
 const deskId='00000000-0000-4000-8000-000000000001';
 test('Desk constructs from explicit injected capabilities without a platform global',()=>{
     const desk=createDesk({identity:{id:'gate-id',deskId,privateKey:/** @type {any} */ ({}),publicJwk:{kty:'OKP',crv:'Ed25519',x:'public'}},adapters:[]});
-    assert.deepEqual(desk.snapshot(),{version:4,deskId,attachmentRevision:0,attachments:[],gates:[],gateOrigins:[],consumers:[]});
+    assert.deepEqual(desk.snapshot(),{version:5,deskId,historyMode:'complete',attachmentHistory:[],gateHistory:[],attachmentRevision:0,
+        attachments:[],gates:[],gateOrigins:[],consumers:[]});
 });
 test('Desk rejects a private JWK in the public identity capability',()=>{
     assert.throws(()=>createDesk({identity:{id:'gate-id',deskId,privateKey:/** @type {any} */ ({}),
