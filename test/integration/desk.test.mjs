@@ -153,6 +153,15 @@ test('reattachment creates a fresh Consumer Policy from the new Default Expositi
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
 });
 
+test('Office revoke is conditional on the relationship revision and cannot remove a replacement', async () => {
+    const f = await fixture();
+    const revision = f.desk.snapshot().attachments.find(item=>item.office===f.office).relationshipRevision;
+    await assert.rejects(f.desk.detach(f.office,{expectedRelationshipRevision:revision+1}),/relationship changed/);
+    assert.ok(f.desk.snapshot().attachments.some(item=>item.office===f.office));
+    await f.desk.detach(f.office,{expectedRelationshipRevision:revision});
+    assert.equal(f.desk.snapshot().attachments.some(item=>item.office===f.office),false);
+});
+
 test('manual cleanup removes a stale relationship and a new Consumer gets its own Policy', async () => {
     const f = await fixture();
     await f.discover();

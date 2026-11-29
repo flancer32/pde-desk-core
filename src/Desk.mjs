@@ -66,6 +66,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     // Stored records are local authority, never transport assertions; reject malformed records.
     for (const attachment of current.attachments) {
         if (!uuid(attachment.office) || !route(attachment.desk) || !identifier(attachment.label)) throw Error('Invalid attachment');
+        if (attachment.origin !== undefined && (typeof attachment.origin !== 'string' || (()=>{try {const url=new URL(attachment.origin); return url.protocol!=='https:' || url.origin!==attachment.origin || url.pathname!=='/' || url.search!=='' || url.hash!=='';} catch {return true;}})())) throw Error('Invalid attachment origin');
         if (attachment.officePublicJwk !== undefined && (attachment.officePublicJwk?.kty !== 'OKP' ||
             attachment.officePublicJwk?.crv !== 'Ed25519' || typeof attachment.officePublicJwk.x !== 'string' ||
             attachment.officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
@@ -222,9 +223,10 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             });
         },
         /** @param {any} input */
-        async attach({office, desk, label, officePublicJwk, expectedAttachmentRevision, confirmed = false, validateCurrent,
+        async attach({office, desk, label, origin, officePublicJwk, expectedAttachmentRevision, confirmed = false, validateCurrent,
             defaultExposition: exposition = initial}) {
             if (!identifier(office) || !route(desk) || !identifier(label)) throw Error('Invalid attachment');
+            if (origin !== undefined && (typeof origin !== 'string' || (()=>{try {const url=new URL(origin); return url.protocol!=='https:' || url.origin!==origin || url.pathname!=='/' || url.search!=='' || url.hash!=='';} catch {return true;}})())) throw Error('Invalid attachment origin');
             if(validateCurrent!==undefined&&typeof validateCurrent!=='function')throw Error('Invalid Desk attachment guard');
             if (expectedAttachmentRevision !== undefined && (!Number.isSafeInteger(expectedAttachmentRevision) || expectedAttachmentRevision < 0))
                 throw Error('Invalid expected attachment revision');
@@ -243,7 +245,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 next.attachmentRevision++;
                 next.consumers = next.consumers.filter((/** @type {any} */ consumer) =>
                     !(consumer.office === office && consumer.detached));
-                next.attachments.push({office, desk, label, relationshipRevision:next.attachmentRevision,
+                next.attachments.push({office, desk, label, ...(origin!==undefined ? {origin} : {}), relationshipRevision:next.attachmentRevision,
                     ...(officePublicJwk ? {officePublicJwk:detach(officePublicJwk)} : {}), defaultExposition: policy});
                 next.attachmentHistory.push({office,desk,generation:nextHistoryGeneration(next.attachmentHistory,
                     (/** @type {any} */ item)=>item.office===office),state:'active'});
@@ -272,12 +274,18 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 return attachment.relationshipRevision;
             });
         },
-        /** @param {string} office */
-        async detach(office) {
+        /** @param {string} office @param {{expectedRelationshipRevision?:number}} [options] */
+        async detach(office, options = {}) {
+            if (options.expectedRelationshipRevision !== undefined &&
+                (!Number.isSafeInteger(options.expectedRelationshipRevision) || options.expectedRelationshipRevision < 0))
+                throw Error('Invalid expected relationship revision');
             // Stop new traffic before durable removal.
             channels.delete(office);
             return commit(next => {
                 const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office);
+                if (options.expectedRelationshipRevision !== undefined &&
+                    (!attachment || attachment.relationshipRevision !== options.expectedRelationshipRevision))
+                    throw Error('Office attachment relationship changed');
                 if(attachment)next.attachmentHistory.push({office,desk:attachment.desk,generation:nextHistoryGeneration(next.attachmentHistory,
                     (/** @type {any} */ item)=>item.office===office),state:'removed'});
                 next.attachments = next.attachments.filter((/** @type {any} */ a) => a.office !== office);
