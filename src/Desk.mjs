@@ -52,9 +52,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     if (current.version !== 5 || !['complete','legacy-unknown'].includes(current.historyMode) ||
         !Array.isArray(current.attachmentHistory)||!Array.isArray(current.gateHistory)||current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
-    /** @param {Object} rows @param {Object} match @returns {Object} */
+    /** @param {any} rows @param {any} match @returns {any} */
     const latestHistory=(rows,match)=>rows.filter(match).sort((a,b)=>b.generation-a.generation)[0];
-    /** @param {Object} rows @param {Object} match @returns {number} */
+    /** @param {any} rows @param {any} match @returns {number} */
     const nextHistoryGeneration=(rows,match)=>Math.max(0,...rows.filter(match).map(a=>a.generation))+1;
     /**
      * Return the Gate-owned state which an approval must not silently cross.
@@ -67,9 +67,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         const exactOrigin = origin ?? null;
         const record = state.gates?.find((/** @type {any} */ item) => item.gate === gate);
         const mapping = origin === undefined ? undefined : state.gateOrigins?.find((/** @type {any} */ item) => item.origin === origin);
-        const exactHistory = latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.gate === gate && item.origin === exactOrigin);
-        const identityHistory = latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.gate === gate);
-        const originHistory = origin === undefined ? undefined : latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.origin === origin);
+        const exactHistory = /** @type {any} */ (latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.gate === gate && item.origin === exactOrigin));
+        const identityHistory = /** @type {any} */ (latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.gate === gate));
+        const originHistory = origin === undefined ? undefined : /** @type {any} */ (latestHistory(state.gateHistory ?? [], (/** @type {any} */ item) => item.origin === origin));
         return {
             gate, origin: exactOrigin, publicJwk: record?.publicJwk ?? null, mappedGate: mapping?.gate ?? null,
             exactHistory: exactHistory ? {generation:exactHistory.generation,state:exactHistory.state} : null,

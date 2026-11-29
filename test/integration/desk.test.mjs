@@ -320,8 +320,8 @@ test('attachment and Gate trust guards run inside the serialized persistence com
 test('a Gate approval captured before revoke cannot restore the old Gate state',async()=>{
     const baseWire=createWire({crypto:globalThis.crypto});
     const gate=await baseWire.createIdentity();
-    let releaseThumbprint=()=>{};
-    let thumbprintStarted=()=>{};
+    /** @type {() => void} */ let releaseThumbprint=()=>{};
+    /** @type {(value?:unknown) => void} */ let thumbprintStarted=()=>{};
     let delayed=false;
     const started=new Promise(resolve=>{thumbprintStarted=resolve;});
     const barrier=new Promise(resolve=>{releaseThumbprint=resolve;});

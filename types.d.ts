@@ -8,7 +8,7 @@ export type DeskOptions = {wire:any; identity:Identity; adapters:readonly Resour
         delivery:Delivery})=>Promise<import('@flancer32/pde-desk-api').ExecutionResult> | import('@flancer32/pde-desk-api').ExecutionResult; logger?:any};
 export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:string;desk:string;relationshipRevision:number};
     /** Snapshot captured before Person approval; the serialized commit must still match its Gate history. */
-    expectedGateState?:{gates:unknown[];gateHistory:unknown[];gateOrigins:unknown[]}; validateCurrent?:()=>boolean};
+    expectedGateState?:{gates:unknown[];gateHistory:unknown[];gateOrigins:unknown[]}; confirmed?:boolean; validateCurrent?:()=>boolean};
 /** Local enrollment is not evidence that Gate OAuth is active. */
 export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumer:string};
 export type ConsumerPolicy = {context:PolicyContext; officeLabel:string; enrollmentStatus:'enrolled';
