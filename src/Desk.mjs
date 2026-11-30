@@ -385,6 +385,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 if(history?.state==='active'&&!next.gates.some((/** @type {any} */ item)=>item.gate===gate))
                     throw Error('Gate relationship history is inconsistent');
                 const existing = next.gates.find((/** @type {any} */ g) => g.gate === gate);
+                if (existing && (existing.publicJwk?.kty!==publicJwk.kty || existing.publicJwk?.crv!==publicJwk.crv ||
+                    existing.publicJwk?.x!==publicJwk.x))
+                    throw Error('Gate identity key changed');
                 if (!existing) next.gates.push({gate, publicJwk: detach(publicJwk)});
                 if (origin !== undefined && !next.gateOrigins.some((/** @type {any} */ record) => record.origin === origin))
                     next.gateOrigins.push({origin,gate});
