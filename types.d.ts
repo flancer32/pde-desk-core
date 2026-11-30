@@ -24,7 +24,9 @@ export interface DeskService {
     listConsumerPolicies():ConsumerPolicy[];
     /** Save only if the selected enrollment still has the expected effective Policy. */
     updateConsumerPolicy(context:PolicyContext,expected:string[],codes:string[]):Promise<void>;
-    removeConsumer(context:PolicyContext):Promise<any>; openCommunication(delivery:Delivery):void; closeCommunication(delivery:{office:string;communication:string}):void;
+    removeConsumer(context:PolicyContext):Promise<any>; openCommunication(delivery:Delivery):void;
+    activateCommunication(delivery:Delivery,options:{expectedRelationshipRevision:number;validateCurrent?:()=>boolean;publish:()=>any}):Promise<any>;
+    closeCommunication(delivery:{office:string;communication:string}):void;
     receive(compact:string,delivery:Delivery):Promise<string|undefined>;
 }
 export declare function createDesk(options:{wire:any}):(options:Omit<DeskOptions,'wire'>)=>DeskService;

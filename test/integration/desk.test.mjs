@@ -341,6 +341,31 @@ test('attachment and Gate trust guards run inside the serialized persistence com
     assert.equal(desk.snapshot().gates.length,0,'stale queued Gate trust did not commit');
 });
 
+test('offline channel activation rechecks the saved revision in Desk owner order without writing authority',async()=>{
+    const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()};
+    let holdSave=false,release=()=>{},started=()=>{},barrier=Promise.resolve(),saves=0;
+    const desk=createDesk({wire,identity,adapters:[],save:async()=>{saves++;if(holdSave){holdSave=false;started();await barrier;}}});
+    const office=uuid(),revision=await desk.attach({office,desk:'echo',label:'Echo',origin:'https://office.example',officePublicJwk:(await wire.createIdentity()).publicJwk});
+    const delivery={office,desk:'echo',communication:uuid()},before=desk.snapshot();
+    let published=0,attemptCurrent=true;
+    holdSave=true;let begin;const saveStarted=new Promise(resolve=>{begin=resolve;});
+    const saveBarrier=new Promise(resolve=>{release=resolve;});barrier=saveBarrier;started=begin;
+    const blocker=desk.attach({office:uuid(),desk:'other',label:'Other'});await saveStarted;
+    const activation=desk.activateCommunication(delivery,{expectedRelationshipRevision:revision,validateCurrent:()=>attemptCurrent,
+        publish(){published++;}});
+    const removal=desk.detach(office,{expectedRelationshipRevision:revision});
+    attemptCurrent=false;release();await blocker;
+    await assert.rejects(activation,/no longer current/);
+    await removal;
+    assert.equal(published,0,'a stale proof cannot publish the channel');
+    const after=desk.snapshot();
+    assert.equal(after.attachments.some(item=>item.office===office),false);
+    assert.equal(after.attachments.some(item=>item.desk==='other'),true);
+    assert.deepEqual(after.consumers,before.consumers,'reconnect and removal do not expand Consumer permissions');
+    assert.equal(after.attachmentHistory.filter(item=>item.office===office).at(-1)?.state,'removed');
+    assert.equal(saves,3,'activation itself performs no authority persistence write');
+});
+
 test('a Gate approval captured before revoke cannot restore the old Gate state',async()=>{
     const baseWire=createWire({crypto:globalThis.crypto});
     const gate=await baseWire.createIdentity();

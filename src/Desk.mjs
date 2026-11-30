@@ -440,6 +440,37 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             if (previous) previous.state='replaced';
             channels.set(office, {communication, desk, state:'open'});
         },
+        /** Recheck and activate an existing attachment in the serialized owner turn.
+         * `publish` must synchronously install the browser binding and report ready; no persistence write occurs.
+         * @param {Pde_Desk_Core_Delivery} delivery
+         * @param {{expectedRelationshipRevision:number;validateCurrent?:()=>boolean;publish:()=>any}} options
+         * @returns {Promise<any>}
+         */
+        activateCommunication(delivery,{expectedRelationshipRevision,validateCurrent,publish}) {
+            if(!identifier(delivery?.office)||!route(delivery?.desk)||!identifier(delivery?.communication)||
+                !Number.isSafeInteger(expectedRelationshipRevision)||expectedRelationshipRevision<1||typeof publish!=='function'||
+                validateCurrent!==undefined&&typeof validateCurrent!=='function')throw Error('Invalid offline attachment activation');
+            const work=writing.then(()=>{
+                if(validateCurrent&&validateCurrent()!==true)throw Error('Offline attachment attempt is no longer current');
+                const attachment=current.attachments.find((/** @type {any} */ item)=>item.office===delivery.office&&item.desk===delivery.desk),
+                    history=latestHistory(current.attachmentHistory,(/** @type {any} */ item)=>item.office===delivery.office);
+                if(current.historyMode!=='complete'||!attachment||attachment.relationshipRevision!==expectedRelationshipRevision||
+                    history?.state!=='active'||history.desk!==delivery.desk)throw Error('Saved Desk attachment changed before activation');
+                const previous=channels.get(delivery.office),next={communication:delivery.communication,desk:delivery.desk,state:'open'};
+                channels.set(delivery.office,next);
+                try {
+                    const result=publish();
+                    if(result&&typeof result.then==='function')throw Error('Offline attachment publication must be synchronous');
+                    if(previous)previous.state='replaced';
+                    return result;
+                } catch(error) {
+                    if(channels.get(delivery.office)===next){if(previous)channels.set(delivery.office,previous);else channels.delete(delivery.office);}
+                    throw error;
+                }
+            });
+            writing=work.then(()=>{},()=>{});
+            return work;
+        },
         /** @param {{office:string;communication:string}} delivery */
         closeCommunication({office, communication}) {
             const channel=channels.get(office);
