@@ -153,6 +153,21 @@ test('reattachment creates a fresh Consumer Policy from the new Default Expositi
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
 });
 
+test('a legacy-unknown store activates only a pair explicitly re-enrolled with active history', async()=>{
+    const wire=createWire({crypto:globalThis.crypto}),identity={...await createWire({crypto:globalThis.crypto}).createIdentity(),deskId:uuid()},
+        office=uuid(),desk='echo',key=(await wire.createIdentity()).publicJwk;
+    const state={version:5,deskId:identity.deskId,historyMode:'legacy-unknown',attachmentRevision:0,
+        attachmentHistory:[],gateHistory:[],attachments:[],gates:[],gateOrigins:[],consumers:[]};
+    const runtime=createDesk({wire,identity,adapters:[],state});
+    await runtime.attach({office,desk,label:'Echo',origin:'https://office.example',officePublicJwk:key,confirmed:true});
+    const revision=runtime.snapshot().attachments[0].relationshipRevision;
+    assert.equal(runtime.snapshot().attachmentHistory[0].state,'active');
+    const active=await runtime.activateCommunication({office,desk,communication:uuid()},{expectedRelationshipRevision:revision,publish(){return 'ready';}});
+    assert.equal(active,'ready');
+    await assert.rejects(runtime.activateCommunication({office:uuid(),desk,communication:uuid()},{expectedRelationshipRevision:revision,publish(){return 'ready';}}),
+        /Saved Desk attachment changed/);
+});
+
 test('Office revoke is conditional on the relationship revision and cannot remove a replacement', async () => {
     const f = await fixture();
     const revision = f.desk.snapshot().attachments.find(item=>item.office===f.office).relationshipRevision;

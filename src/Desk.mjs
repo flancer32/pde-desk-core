@@ -454,7 +454,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 if(validateCurrent&&validateCurrent()!==true)throw Error('Offline attachment attempt is no longer current');
                 const attachment=current.attachments.find((/** @type {any} */ item)=>item.office===delivery.office&&item.desk===delivery.desk),
                     history=latestHistory(current.attachmentHistory,(/** @type {any} */ item)=>item.office===delivery.office);
-                if(current.historyMode!=='complete'||!attachment||attachment.relationshipRevision!==expectedRelationshipRevision||
+                if(!attachment||attachment.relationshipRevision!==expectedRelationshipRevision||
                     history?.state!=='active'||history.desk!==delivery.desk)throw Error('Saved Desk attachment changed before activation');
                 const previous=channels.get(delivery.office),next={communication:delivery.communication,desk:delivery.desk,state:'open'};
                 channels.set(delivery.office,next);
