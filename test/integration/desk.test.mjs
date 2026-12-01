@@ -251,17 +251,18 @@ test('legacy v4 state without gateOrigins upgrades to a guard-safe v5 snapshot',
     assert.equal(desk.snapshot().gateOrigins.length,1);
 });
 
-test('fresh F7 replacement completes a v4 residual attachment with no origin, key, revision, or history',async()=>{
+test('fresh F7 replacement completes a v4 residual attachment with a revision but no origin, key, or history',async()=>{
     const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()},office=uuid(),
-        state={version:4,deskId:identity.deskId,attachments:[{office,desk:'echo',label:'Echo',defaultExposition:[]}],gates:[],consumers:[]},
+        state={version:4,deskId:identity.deskId,attachmentRevision:7,
+            attachments:[{office,desk:'echo',label:'Echo',defaultExposition:[],relationshipRevision:7}],gates:[],consumers:[]},
         desk=createDesk({wire,identity,adapters:[],state}),key=await wire.createIdentity(),legacy=desk.snapshot().attachments[0];
     assert.equal(desk.snapshot().historyMode,'legacy-unknown');
-    assert.equal(legacy.relationshipRevision,0);
+    assert.equal(legacy.relationshipRevision,7);
     assert.equal(desk.snapshot().attachmentHistory.length,0);
     const revision=await desk.replaceAttachment({office,desk:'echo',label:'Echo',origin:'https://office.example',
-        officePublicJwk:key.publicJwk,expectedRelationshipRevision:0,confirmed:true});
+        officePublicJwk:key.publicJwk,expectedRelationshipRevision:7,confirmed:true});
     const snapshot=desk.snapshot();
-    assert.ok(revision>0);
+    assert.ok(revision>7);
     assert.equal(snapshot.attachments[0].origin,'https://office.example');
     assert.equal(snapshot.attachments[0].officePublicJwk.x,key.publicJwk.x);
     assert.deepEqual(snapshot.attachmentHistory,[{office,desk:'echo',generation:1,state:'active'}]);
@@ -444,6 +445,14 @@ test('offline channel activation rechecks the saved revision in Desk owner order
     assert.deepEqual(after.consumers,before.consumers,'reconnect and removal do not expand Consumer permissions');
     assert.equal(after.attachmentHistory.filter(item=>item.office===office).at(-1)?.state,'removed');
     assert.equal(saves,3,'activation itself performs no authority persistence write');
+});
+
+test('failed F7 channel publication restores the prior Core channel',async()=>{
+    const f=await fixture(),revision=f.desk.snapshot().attachments.find((/** @type {any} */ item)=>item.office===f.office).relationshipRevision,
+        nextDelivery={office:f.office,desk:'echo',communication:'failed-add-publication'};
+    await assert.rejects(f.desk.activateCommunication(nextDelivery,{expectedRelationshipRevision:revision,
+        publish(){throw Error('Office confirmation port is closed');}}),/confirmation port is closed/);
+    assert.equal((await f.discover()).message.body.ok,true,'Core rolls channel activation back when publication fails');
 });
 
 test('a Gate approval captured before revoke cannot restore the old Gate state',async()=>{

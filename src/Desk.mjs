@@ -297,7 +297,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                     if(validateCurrent&&validateCurrent()!==true)throw Error('Desk attachment attempt is no longer current');
                     const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office),
                         history=latestHistory(next.attachmentHistory,(/** @type {any} */ item)=>item.office===office),
-                        legacyUntracked=next.historyMode==='legacy-unknown'&&expectedRelationshipRevision===0&&
+                        legacyUntracked=next.historyMode==='legacy-unknown'&&
                             !next.attachmentHistory.some((/** @type {any} */ item)=>item.office===office);
                     if(!attachment||attachment.desk!==desk||attachment.relationshipRevision!==expectedRelationshipRevision||
                         !legacyUntracked&&(history?.state!=='active'||history.desk!==desk)) throw Error('Office attachment relationship changed');
