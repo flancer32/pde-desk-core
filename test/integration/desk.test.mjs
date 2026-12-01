@@ -153,6 +153,55 @@ test('reattachment creates a fresh Consumer Policy from the new Default Expositi
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
 });
 
+test('explicit Add replaces an existing attachment with a new revision and preserves Consumer authority state', async()=>{
+    const f=await fixture();
+    await f.discover();
+    const office=f.office,desk='echo',origin='https://office.example',key=(await f.wire.createIdentity()).publicJwk;
+    await f.desk.bindOfficeKey(office,key,f.desk.snapshot().attachments.find((/** @type {any} */ item)=>item.office===office).relationshipRevision);
+    const
+        first=f.desk.snapshot().attachments.find((/** @type {any} */ item)=>item.office===office),initialPolicy=structuredClone(f.desk.snapshot().consumers),
+        beforeGeneration=f.desk.snapshot().attachmentHistory.filter((/** @type {any} */ item)=>item.office===office).at(-1).generation;
+    await assert.rejects(f.desk.replaceAttachment({office,desk,label:'Echo',origin,officePublicJwk:key,
+        expectedRelationshipRevision:first.relationshipRevision+1}),/relationship changed/);
+    await assert.rejects(f.desk.replaceAttachment({office,desk,label:'Echo',origin,officePublicJwk:(await f.wire.createIdentity()).publicJwk,
+        expectedRelationshipRevision:first.relationshipRevision}),/key changed/,'a conflicting Office key cannot be rebound');
+    const revision=await f.desk.replaceAttachment({office,desk,label:'Echo',origin,officePublicJwk:key,
+        expectedRelationshipRevision:first.relationshipRevision});
+    const replaced=f.desk.snapshot();
+    assert.ok(revision>first.relationshipRevision,'replacement uses a fresh relationship revision');
+    assert.equal(replaced.attachments.find((/** @type {any} */ item)=>item.office===office).origin,origin);
+    assert.equal(replaced.attachments.find((/** @type {any} */ item)=>item.office===office).officePublicJwk.x,key.x);
+    assert.ok(replaced.attachmentHistory.filter((/** @type {any} */ item)=>item.office===office).at(-1).generation>beforeGeneration);
+    assert.deepEqual(replaced.consumers,initialPolicy,'a fresh Add does not rewrite existing Consumer permissions');
+    await assert.rejects(f.desk.replaceAttachment({office,desk,label:'Echo',origin:'https://other-office.example',officePublicJwk:key,
+        expectedRelationshipRevision:revision}),/origin/,'a conflicting saved origin cannot be rebound');
+    await assert.rejects(f.discover(),/Stale or unauthenticated attachment channel/,'the old relationship channel is retired');
+    f.delivery.communication='replacement-channel';f.desk.openCommunication(f.delivery);
+    await assert.rejects(f.desk.detach(office,{expectedRelationshipRevision:first.relationshipRevision}),/relationship changed/,
+        'a delayed revoke for the replaced revision cannot remove the new relationship');
+    assert.equal((await f.discover()).message.body.ok,true);
+    const removed=replaced.consumers[0];
+    await f.desk.removeConsumer({gate:removed.gate,account:removed.account,consumer:removed.consumer,office:removed.office,desk:removed.desk});
+    const nextRevision=await f.desk.replaceAttachment({office,desk,label:'Echo',origin,officePublicJwk:key,expectedRelationshipRevision:revision});
+    assert.ok(nextRevision>revision);
+    assert.equal(f.desk.snapshot().consumers.length,0,'re-adding the attachment does not restore removed Consumer authority');
+});
+
+test('failed attachment replacement restores the prior channel and does not publish new state',async()=>{
+    let failSave=false;
+    const f=await fixture({async save(){if(failSave){failSave=false;throw Error('persistence failed');}}}),
+        attachment=f.desk.snapshot().attachments.find((/** @type {any} */ item)=>item.office===f.office),officeKey=await f.wire.createIdentity();
+    await f.desk.bindOfficeKey(f.office,officeKey.publicJwk,attachment.relationshipRevision);
+    const before=f.desk.snapshot().attachments.find((/** @type {any} */ item)=>item.office===f.office),beforeConsumers=f.desk.snapshot().consumers,oldDelivery={...f.delivery};
+    failSave=true;
+    await assert.rejects(f.desk.replaceAttachment({office:f.office,desk:'echo',label:'Echo',origin:'https://office.example',
+        officePublicJwk:officeKey.publicJwk,expectedRelationshipRevision:before.relationshipRevision}),/persistence failed/);
+    assert.deepEqual(f.desk.snapshot().attachments.find((/** @type {any} */ item)=>item.office===f.office),before);
+    assert.deepEqual(f.desk.snapshot().consumers,beforeConsumers);
+    assert.equal((await f.discover()).message.body.ok,true,'the old channel remains active when replacement persistence fails');
+    f.desk.closeCommunication(oldDelivery);
+});
+
 test('a legacy-unknown store activates only a pair explicitly re-enrolled with active history', async()=>{
     const wire=createWire({crypto:globalThis.crypto}),identity={...await createWire({crypto:globalThis.crypto}).createIdentity(),deskId:uuid()},
         office=uuid(),desk='echo',key=(await wire.createIdentity()).publicJwk;
@@ -200,6 +249,22 @@ test('legacy v4 state without gateOrigins upgrades to a guard-safe v5 snapshot',
     assert.deepEqual(desk.snapshot().gateOrigins,[]);
     await desk.trustGate(gate.publicJwk,{origin:'https://gate.example',expectedGateState:desk.snapshot()});
     assert.equal(desk.snapshot().gateOrigins.length,1);
+});
+
+test('fresh F7 replacement completes a v4 residual attachment with no origin, key, revision, or history',async()=>{
+    const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()},office=uuid(),
+        state={version:4,deskId:identity.deskId,attachments:[{office,desk:'echo',label:'Echo',defaultExposition:[]}],gates:[],consumers:[]},
+        desk=createDesk({wire,identity,adapters:[],state}),key=await wire.createIdentity(),legacy=desk.snapshot().attachments[0];
+    assert.equal(desk.snapshot().historyMode,'legacy-unknown');
+    assert.equal(legacy.relationshipRevision,0);
+    assert.equal(desk.snapshot().attachmentHistory.length,0);
+    const revision=await desk.replaceAttachment({office,desk:'echo',label:'Echo',origin:'https://office.example',
+        officePublicJwk:key.publicJwk,expectedRelationshipRevision:0,confirmed:true});
+    const snapshot=desk.snapshot();
+    assert.ok(revision>0);
+    assert.equal(snapshot.attachments[0].origin,'https://office.example');
+    assert.equal(snapshot.attachments[0].officePublicJwk.x,key.publicJwk.x);
+    assert.deepEqual(snapshot.attachmentHistory,[{office,desk:'echo',generation:1,state:'active'}]);
 });
 
 test('manual cleanup removes a stale relationship and a new Consumer gets its own Policy', async () => {

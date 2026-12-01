@@ -16,6 +16,7 @@ export type ConsumerPolicy = {context:PolicyContext; officeLabel:string; enrollm
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
     attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;validateCurrent?:()=>boolean;defaultExposition?:string[]}):Promise<number>;
+    replaceAttachment(input:{office:string;desk:string;label:string;origin:string;officePublicJwk:JsonWebKey;expectedRelationshipRevision:number;confirmed?:boolean;validateCurrent?:()=>boolean}):Promise<number>;
     /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */
     bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number,validateCurrent?:()=>boolean):Promise<number>;
     detach(office:string,options?:{expectedRelationshipRevision?:number}):Promise<any>; trustGate(publicJwk:JsonWebKey,options?:GateTrustOptions):Promise<string>; removeGate(gate:string):Promise<any>;

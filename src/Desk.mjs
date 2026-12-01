@@ -280,6 +280,51 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 return next.attachmentRevision;
             });
         },
+        /** Replace an existing Office attachment after fresh deliberate Add and mutual proof.
+         * Consumer policies are owner state and remain unchanged; the fresh relation revision invalidates stale channels.
+         * @param {{office:string;desk:string;label:string;origin:string;officePublicJwk:JsonWebKey;expectedRelationshipRevision:number;confirmed?:boolean;validateCurrent?:()=>boolean}} input
+         */
+        async replaceAttachment({office,desk,label,origin,officePublicJwk,expectedRelationshipRevision,confirmed=false,validateCurrent}) {
+            if(!identifier(office)||!route(desk)||!identifier(label)||typeof origin!=='string'||
+                (()=>{try {const url=new URL(origin);return url.protocol!=='https:'||url.origin!==origin||url.pathname!=='/'||url.search!==''||url.hash!=='';}catch{return true;}})()||
+                officePublicJwk?.kty!=='OKP'||officePublicJwk?.crv!=='Ed25519'||typeof officePublicJwk.x!=='string'||
+                officePublicJwk.d!==undefined||!Number.isSafeInteger(expectedRelationshipRevision)||expectedRelationshipRevision<0||
+                validateCurrent!==undefined&&typeof validateCurrent!=='function') throw Error('Invalid attachment replacement');
+            const officeFingerprint=await wire.thumbprint(officePublicJwk);
+            /** @type {any} */ let previousChannel;
+            try {
+                const revision=await commit(next=>{
+                    if(validateCurrent&&validateCurrent()!==true)throw Error('Desk attachment attempt is no longer current');
+                    const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office),
+                        history=latestHistory(next.attachmentHistory,(/** @type {any} */ item)=>item.office===office),
+                        legacyUntracked=next.historyMode==='legacy-unknown'&&expectedRelationshipRevision===0&&
+                            !next.attachmentHistory.some((/** @type {any} */ item)=>item.office===office);
+                    if(!attachment||attachment.desk!==desk||attachment.relationshipRevision!==expectedRelationshipRevision||
+                        !legacyUntracked&&(history?.state!=='active'||history.desk!==desk)) throw Error('Office attachment relationship changed');
+                    if(attachment.officePublicJwk&&(attachment.officePublicJwk.kty!=='OKP'||attachment.officePublicJwk.crv!=='Ed25519'||
+                        attachment.officePublicJwk.x!==officePublicJwk.x)) throw Error('Office attachment key changed');
+                    if(!attachment.officePublicJwk&&confirmed!==true)throw Error('Office attachment key requires explicit confirmation');
+                    if(attachment.origin!==undefined&&attachment.origin!==origin) throw Error('Office attachment origin changed');
+                    if(next.attachmentRevision===Number.MAX_SAFE_INTEGER)throw Error('Attachment revision exhausted');
+                    previousChannel=channels.get(office);
+                    if(previousChannel)previousChannel.state='replacing';
+                    next.attachmentRevision++;
+                    attachment.label=label;attachment.origin=origin;attachment.officePublicJwk=detach(officePublicJwk);
+                    attachment.officeFingerprint=officeFingerprint;attachment.relationshipRevision=next.attachmentRevision;
+                    next.attachmentHistory.push({office,desk,generation:nextHistoryGeneration(next.attachmentHistory,
+                        (/** @type {any} */ item)=>item.office===office),state:'active'});
+                    return attachment.relationshipRevision;
+                });
+                if(previousChannel&&channels.get(office)===previousChannel)channels.delete(office);
+                return revision;
+            } catch(error) {
+                if(previousChannel&&previousChannel.state==='replacing'){
+                    previousChannel.state='open';
+                    if(!channels.has(office))channels.set(office,previousChannel);
+                }
+                throw error;
+            }
+        },
         /** @param {string} office @param {JsonWebKey} officePublicJwk @param {number} relationshipRevision @param {()=>boolean} [validateCurrent] */
         async bindOfficeKey(office, officePublicJwk, relationshipRevision, validateCurrent) {
             if (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
