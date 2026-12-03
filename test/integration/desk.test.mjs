@@ -100,6 +100,49 @@ test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',a
         messageId:denied.request.id,invocationId:denied.message.body.invocation,operation:'call',outcome:'not_executed',reason:'Desk Policy refused the Operation'}}]);
 });
 
+test('Echo Invocation diagnostics cover admission, Resource result and signed response without payload data',async()=>{
+    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
+        warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
+        error(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});}};}};
+    const f=await fixture({logger});await f.discover();records.length=0;
+    const secret='private echo arguments',result=await f.invoke(undefined,{text:secret});
+    assert.equal(result.message.body.outcome,'success');assert.equal(result.message.body.source,'desk');
+    assert.deepEqual(records.map(({data})=>data.stage),['invocation.admission','resource.dispatch','resource.result','invocation.response']);
+    for (const {data} of records) {
+        assert.equal(data.messageId,result.request.id);assert.equal(data.invocationId,result.message.body.invocation);
+    }
+    assert.deepEqual(records[2].data,{stage:'resource.result',messageId:result.request.id,invocationId:result.message.body.invocation,
+        operation:'call',resourceOutcome:'execution-success',resourceOrigin:'desk',effects:'none',causeCode:'RESOURCE_COMPLETED'});
+    assert.deepEqual(records[3].data,{stage:'invocation.response',messageId:result.request.id,invocationId:result.message.body.invocation,
+        operation:'call',outcome:'success',source:'desk'});
+    assert.doesNotMatch(JSON.stringify(records),/private echo arguments/);
+});
+
+test('Resource exceptions are safe diagnostics and preserve Unknown Outcome',async()=>{
+    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
+        warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
+        error(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});}};}};
+    const exception='private resource exception',privateCode='PRIVATE_RESOURCE_CODE',privateValue='private argument value',
+        f=await fixture({logger,execute:()=>{throw Object.assign(Error(exception),{code:privateCode});}});
+    await f.discover();records.length=0;
+    const result=await f.invoke(undefined,{text:privateValue});
+    assert.equal(result.message.body.outcome,'unknown');assert.equal(result.message.body.source,'desk');
+    assert.equal(result.message.body.result,undefined);assert.equal(result.message.body.reason,'Resource execution did not supply valid final evidence');
+    const failure=records.find(({message})=>message==='Resource did not provide valid final execution evidence');
+    assert.ok(failure);assert.equal(failure.data.causeCode,'RESOURCE_EXECUTION_FAILED');assert.equal(failure.data.err.message,'RESOURCE_EXECUTION_FAILED');
+    assert.doesNotMatch(JSON.stringify(records.map(({source,message,data})=>({source,message,data:{...data,err:data?.err?.message}}))),
+        /private resource exception|PRIVATE_RESOURCE_CODE|private argument value/);
+});
+
+test('diagnostic writer failures do not change the signed Echo result',async()=>{
+    const logger={forSource(){return new Proxy({}, {get(){return ()=>{throw Error('private writer failure');};}});}};
+    const f=await fixture({logger});await f.discover();
+    const result=await f.invoke();
+    assert.equal(result.message.body.outcome,'success');assert.equal(result.message.body.source,'desk');
+});
+
 test('Consumer deletion is exact to Gate, Account, Consumer and attachment', async () => {
     const f = await fixture();
     await f.discover();
