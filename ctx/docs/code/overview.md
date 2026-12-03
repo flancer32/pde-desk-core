@@ -2,7 +2,7 @@
 
 - Path: `ctx/docs/code/overview.md`
 - Template Version: `20260605`
-- Changed: `20261125`
+- Changed: `20261203`
 
 `src/Desk.mjs` owns portable behavior and default/named factory exports; `src/PackageInfo.mjs` reports package identity. `types.d.ts` owns public and ambient type aliases. Source is authored under `src/`. Runtime dependencies are only public Wire and Desk API packages. The manifest selects these dependencies from GitHub; imports remain package-facing.
 
@@ -13,3 +13,9 @@ Desk state v4 scopes Consumer Policy by trusted Gate, Gate Account UUID, Consume
 ## Test Boundary
 
 See [testing](testing.md) for the implementation checks, their scope, and limitations.
+
+## Diagnostic applicability
+
+Emit safe source-bound evidence for request admission, verified provenance, Policy decisions, dispatch, Resource outcome and response; distinguish unknown execution and do not assume storage. Verify focused boundaries with the host-injected logger.
+
+Follow the [first-party diagnostic strategy](https://github.com/flancer32/pde-skill/blob/main/ctx/docs/code/teqfw.md#diagnostic-logging) and [diagnostic acceptance](https://github.com/flancer32/pde-skill/blob/main/ctx/docs/code/verification-and-compatibility.md#distributed-diagnostic-acceptance); these define accepted targets, not proof of implementation.
