@@ -7,6 +7,8 @@ const route = value => typeof value === 'string' && /^[a-z][a-z0-9_]{0,31}$/.tes
 const identifier = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
 /** @param {string} value @returns {boolean} */
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+/** @param {unknown} value @returns {value is string} */
+const invocationUuidV4 = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 /** @param {string} value @returns {boolean} */
 const gateId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 /** @param {any} context @returns {string} */
@@ -23,10 +25,11 @@ const detach = value => structuredClone(value);
  * @param {string} [deps.historyMode]
  * @param {Pde_Desk_Core_Save} [deps.save]
  * @param {any} [deps.logger]
+ * @param {Pde_Desk_Core_InvocationUuidPolicy} [deps.isInvocationUuidSafe]
  * @param {Pde_Desk_Core_DispatchOperation} [deps.dispatchOperation]
  * @returns {Pde_Desk_Core_Service} */
 function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null, historyMode,
-    save = async () => {}, dispatchOperation, logger}) {
+    save = async () => {}, dispatchOperation, logger, isInvocationUuidSafe}) {
     if (!uuid(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
         identity.publicJwk.d !== undefined || !wire || dispatchOperation !== undefined && typeof dispatchOperation !== 'function')
@@ -166,7 +169,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     const invocationResponse = async (request,body,diagnosticId) => {
         try {return await response(request,'invocation.result',body);}
         catch {
-            diagnostic('error','Invocation response signing failed',{stage:'invocation.response',diagnosticId,outcome:'unknown',causeCode:'RESPONSE_SIGNING_FAILED'});
+            diagnostic('error','Invocation response signing failed',{stage:'invocation.response',diagnosticId,
+                outcome:'unknown',causeCode:'RESPONSE_SIGNING_FAILED'});
             throw Error('Desk response signing failed');
         }
     };
@@ -217,20 +221,74 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         }
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
         await writing;
-        const channelCurrent=channels.get(delivery.office)===channel&&channel.state==='open'&&channel.communication===delivery.communication&&
-            channel.desk===delivery.desk&&!!attachmentAt(delivery),gateTrusted=current.gates.some((/** @type {any} */ g) => g.gate === c.gate);
-        if (!channelCurrent||!gateTrusted||!policyAllows(request, operation.code)) {
+        /** @returns {boolean} */
+        const authorityCurrent=()=>channels.get(delivery.office)===channel&&channel.state==='open'&&channel.communication===delivery.communication&&
+            channel.desk===delivery.desk&&!!attachmentAt(delivery)&&current.gates.some((/** @type {any} */ g) => g.gate === c.gate)&&
+            !!policyAllows(request, operation.code);
+        const verifiedGate=verifiedState.gates.find((/** @type {any} */ gate)=>gate.gate===c.gate),
+            verifiedAttachment=verifiedState.attachments.find((/** @type {any} */ attachment)=>attachment.office===delivery.office&&attachment.desk===delivery.desk);
+        /** @returns {boolean} */
+        const correlationAuthorityCurrent=()=>{
+            const activeGate=current.gates.find((/** @type {any} */ gate)=>gate.gate===c.gate),activeAttachment=attachmentAt(delivery);
+            return authorityCurrent()&&!!verifiedGate&&!!verifiedAttachment&&!!activeGate&&!!activeAttachment&&
+                JSON.stringify(activeGate.publicJwk)===JSON.stringify(verifiedGate.publicJwk)&&
+                activeAttachment.relationshipRevision===verifiedAttachment.relationshipRevision;
+        };
+        /** Schedule correlation after the functional response path has completed. */
+        const scheduleInvocationCorrelation=()=>{
+            if (!invocationUuidV4(request.body.invocation)) {
+                diagnostic('info','Invocation cross-application correlation unavailable',{stage:'invocation.correlation',diagnosticId,
+                    outcome:'unavailable',causeCode:'INVOCATION_UUID_UNSAFE'});
+                return;
+            }
+            if (typeof isInvocationUuidSafe!=='function') {
+                diagnostic('info','Invocation cross-application correlation unavailable',{stage:'invocation.correlation',diagnosticId,
+                    outcome:'unavailable',causeCode:'ISSUER_POLICY_UNAVAILABLE'});
+                return;
+            }
+            try {
+                setTimeout(()=>{
+                    void (async()=>{
+                        await writing;
+                        if (!correlationAuthorityCurrent()) {
+                            diagnostic('info','Invocation cross-application correlation unavailable',{stage:'invocation.correlation',diagnosticId,
+                                outcome:'unavailable',causeCode:'DESK_AUTHORITY_CHANGED'});
+                            return;
+                        }
+                        const trustedGateId=current.gates.find((/** @type {any} */ gate)=>gate.gate===c.gate)?.gate;
+                        if (!trustedGateId) return;
+                        let safe;
+                        try {safe=await isInvocationUuidSafe({gateId:trustedGateId});}
+                        catch {
+                            diagnostic('info','Invocation cross-application correlation unavailable',{stage:'invocation.correlation',diagnosticId,
+                                outcome:'unavailable',causeCode:'ISSUER_POLICY_FAILED'});
+                            return;
+                        }
+                        await writing;
+                        if (!correlationAuthorityCurrent()) {
+                            diagnostic('info','Invocation cross-application correlation unavailable',{stage:'invocation.correlation',diagnosticId,
+                                outcome:'unavailable',causeCode:'DESK_AUTHORITY_CHANGED'});
+                        } else if (safe===true) diagnostic('info','Invocation UUID issuer classification confirmed',{
+                            stage:'invocation.correlation',diagnosticId,invocationId:request.body.invocation,outcome:'eligible'});
+                        else diagnostic('info','Invocation cross-application correlation unavailable',{stage:'invocation.correlation',diagnosticId,
+                            outcome:'unavailable',causeCode:'ISSUER_NOT_CLASSIFIED'});
+                    })().catch(()=>{});
+                },0);
+            } catch {}
+        };
+        if (!authorityCurrent()) {
             diagnostic('warn','Invocation authority changed before Resource dispatch',{stage:'invocation.admission',diagnosticId,
                 operation:operation.code,outcome:'not_executed',causeCode:'DESK_AUTHORITY_CHANGED'});
             return refused(request, 'Desk authority changed before execution',diagnosticId);
         }
-        diagnostic('info','Invocation admitted at Desk',{stage:'invocation.admission',diagnosticId,operation:operation.code,outcome:'accepted'});
+        const correlation={diagnosticId};
+        diagnostic('info','Invocation admitted at Desk',{stage:'invocation.admission',...correlation,operation:operation.code,outcome:'accepted'});
         let execution;
         try {
             // No asynchronous gap between the final local Policy decision and Resource initiation.
             const consumer = Object.freeze({gateId: c.gate, accountId: c.account, consumerId: c.consumer});
             const executionContext = Object.freeze({invocationId: request.body.invocation, consumer});
-            diagnostic('info','Resource dispatch started',{stage:'resource.dispatch',diagnosticId,operation:operation.code});
+            diagnostic('info','Resource dispatch started',{stage:'resource.dispatch',...correlation,operation:operation.code});
             const returned = dispatchOperation
                 ? await dispatchOperation({operation, arguments:detach(request.body.arguments), executionContext, delivery})
                 : await operation.execute(detach(request.body.arguments), executionContext);
@@ -244,20 +302,23 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             execution = {outcome: (/** @type {Record<string,string>} */ ({'execution-success': 'success', 'execution-error': 'execution_error',
                 'not-executed': 'not_executed', 'unknown-outcome': 'unknown'}))[returned.outcome],
                 source: 'desk', reason: report.reason, ...Object.hasOwn(returned, 'data') ? {result: detach(returned.data)} : {}};
-            diagnostic('info','Resource result validated',{stage:'resource.result',diagnosticId,
+            diagnostic('info','Resource result validated',{stage:'resource.result',...correlation,
                 operation:operation.code,resourceOutcome:returned.outcome,resourceOrigin:report.origin,effects:report.effects,
                 causeCode:returned.outcome==='execution-success'?'RESOURCE_COMPLETED':`RESOURCE_${returned.outcome.replaceAll('-','_').toUpperCase()}`});
         } catch (error) {
             let invalidEvidence=false;
             try {invalidEvidence=error instanceof Error&&Object.getOwnPropertyDescriptor(error,'message')?.value==='Invalid Resource result';} catch {}
             const causeCode=invalidEvidence?'RESOURCE_EVIDENCE_INVALID':'RESOURCE_EXECUTION_FAILED';
-            diagnostic('error','Resource did not provide valid final execution evidence',{stage:'resource.result',diagnosticId,
+            diagnostic('error','Resource did not provide valid final execution evidence',{stage:'resource.result',...correlation,
                 operation:operation.code,outcome:'unknown',causeCode,err:Error(causeCode)});
             execution = {outcome: 'unknown', source: 'desk', reason: 'Resource execution did not supply valid final evidence'};
         }
-        const signedResponse=await invocationResponse(request,{deskId: identity.deskId, invocation: request.body.invocation, ...execution},diagnosticId);
-        diagnostic('info','Invocation response signed at Desk',{stage:'invocation.response',diagnosticId,
+        let signedResponse;
+        try {signedResponse=await invocationResponse(request,{deskId: identity.deskId, invocation: request.body.invocation, ...execution},diagnosticId);}
+        catch (error) {scheduleInvocationCorrelation();throw error;}
+        diagnostic('info','Invocation response signed at Desk',{stage:'invocation.response',...correlation,
             operation:operation.code,outcome:execution.outcome,source:execution.source});
+        scheduleInvocationCorrelation();
         return signedResponse;
     };
     return Object.freeze({
