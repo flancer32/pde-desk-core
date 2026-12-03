@@ -53,32 +53,6 @@ async function fixture(options = {}) {
         adapters,get executions(){return executions;},get executionContext(){return executionContext;}};
 }
 
-/** @returns {{records:Array<any>;logger:any;waitFor:(predicate:(record:any)=>boolean)=>Promise<any>}} */
-function captureLogger() {
-    const records=[];
-    /** @type {Array<{predicate:(record:any)=>boolean;resolve:(record:any)=>void}>} */ const waiters=[];
-    const publish=record=>{
-        records.push(record);
-        for (let index=waiters.length-1;index>=0;index--) if (waiters[index].predicate(record)) {
-            const [waiter]=waiters.splice(index,1);waiter.resolve(record);
-        }
-    };
-    const waitFor=predicate=>{
-        const existing=records.find(predicate);
-        if (existing) return Promise.resolve(existing);
-        return new Promise((resolve,reject)=>{
-            const waiter={predicate,resolve:/** @param {any} record */ record=>{clearTimeout(timer);resolve(record);}};
-            const timer=setTimeout(()=>{const index=waiters.indexOf(waiter);if(index>=0)waiters.splice(index,1);reject(Error('Timed out waiting for Desk diagnostic'));},1500);
-            waiters.push(waiter);
-        });
-    };
-    const logger={forSource(/** @type {string} */ source){
-        const write=(/** @type {string} */ message,/** @type {unknown} */ data)=>publish({source,message,data});
-        return {debug:write,info:write,warn:write,error:write};
-    }};
-    return {records,logger,waitFor};
-}
-
 test('first Discovery initializes Default Exposition and repeated Discovery preserves local edits', async () => {
     const f = await fixture();
     const first = await f.discover();
@@ -130,7 +104,8 @@ test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',a
     const denied=await f.invoke();
     assert.equal(denied.message.body.outcome,'not_executed');
     assert.deepEqual(records,[{source:'Pde_Desk_Core_Desk',message:'Invocation refused by local Policy',data:{stage:'invocation.admission',
-        diagnosticId:records[0].data.diagnosticId,operation:'call',outcome:'not_executed',causeCode:'DESK_POLICY_REFUSED',reason:'Desk Policy refused the Operation'}}]);
+        diagnosticId:records[0].data.diagnosticId,invocationId:denied.message.body.invocation,operation:'call',outcome:'not_executed',
+        causeCode:'DESK_POLICY_REFUSED',reason:'Desk Policy refused the Operation'}}]);
     assert.match(records[0].data.diagnosticId,/^[0-9a-f-]{36}$/i);
 });
 
@@ -139,130 +114,19 @@ test('Echo Invocation diagnostics cover admission, Resource result and signed re
     const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
         warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
         error(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});}};}};
-    const f=await fixture({logger});await f.discover();records.length=0;
+    const invocationId='request-id:α/1';
+    const f=await fixture({logger,mutateRequest(request){if(request.type==='invocation.request')request.body.invocation=invocationId;}});
+    await f.discover();records.length=0;
     const secret='private echo arguments',result=await f.invoke(undefined,{text:secret});
     assert.equal(result.message.body.outcome,'success');assert.equal(result.message.body.source,'desk');
-    assert.deepEqual(records.map(({data})=>data.stage),['invocation.admission','resource.dispatch','resource.result','invocation.response','invocation.correlation']);
+    assert.deepEqual(records.map(({data})=>data.stage),['invocation.admission','resource.dispatch','resource.result','invocation.response']);
     for (const {data} of records) assert.equal(data.diagnosticId,records[0].data.diagnosticId);
+    for (const {data} of records) assert.equal(data.invocationId,invocationId,'bounded Wire invocation identifier is recorded on each normal Invocation stage');
     assert.deepEqual(records[2].data,{stage:'resource.result',diagnosticId:records[0].data.diagnosticId,
-        operation:'call',resourceOutcome:'execution-success',resourceOrigin:'desk',effects:'none',causeCode:'RESOURCE_COMPLETED'});
+        invocationId,operation:'call',resourceOutcome:'execution-success',resourceOrigin:'desk',effects:'none',causeCode:'RESOURCE_COMPLETED'});
     assert.deepEqual(records[3].data,{stage:'invocation.response',diagnosticId:records[0].data.diagnosticId,
-        operation:'call',outcome:'success',source:'desk'});
-    assert.deepEqual(records[4].data,{stage:'invocation.correlation',diagnosticId:records[0].data.diagnosticId,
-        outcome:'unavailable',causeCode:'ISSUER_POLICY_UNAVAILABLE'});
+        invocationId,operation:'call',outcome:'success',source:'desk'});
     assert.doesNotMatch(JSON.stringify(records),/private echo arguments/);
-});
-
-test('classified Gate Invocation UUID correlates verified Desk stages without logging the Wire message id',async()=>{
-    const capture=captureLogger(),records=capture.records;
-    let classifiedGate;
-    const f=await fixture({logger:capture.logger,mutateRequest(request){request.id='private-wire-id';},
-        isInvocationUuidSafe(/** @type {{gateId:string}} */ input){classifiedGate=input.gateId;return true;}});
-    await f.discover();records.length=0;
-    const result=await f.invoke();
-    const correlation=await capture.waitFor(({data})=>data.stage==='invocation.correlation'&&data.outcome==='eligible');
-    assert.equal(result.message.body.outcome,'success');assert.equal(classifiedGate,f.gate.id);
-    assert.ok(correlation);assert.equal(correlation.data.invocationId,result.message.body.invocation);
-    assert.equal(correlation.data.diagnosticId,records[0].data.diagnosticId);
-    assert.ok(records.filter(({data})=>data.stage!=='invocation.correlation').every(({data})=>data.invocationId===undefined));
-    assert.doesNotMatch(JSON.stringify(records),/private-wire-id/);
-});
-
-test('resolved async issuer policy adds a correlation link without blocking Invocation',async()=>{
-    const capture=captureLogger(),records=capture.records;
-    const f=await fixture({logger:capture.logger,isInvocationUuidSafe:async()=>true});
-    await f.discover();records.length=0;
-    const result=await f.invoke();
-    assert.equal(result.message.body.outcome,'success');
-    const correlation=await capture.waitFor(({data})=>data.stage==='invocation.correlation'&&data.outcome==='eligible');
-    assert.ok(correlation);assert.equal(correlation.data.diagnosticId,records[0].data.diagnosticId);
-    assert.equal(correlation.data.invocationId,result.message.body.invocation);
-});
-
-test('unclassified or failing Gate issuer policy keeps local correlation and does not affect execution',async()=>{
-    const capture=captureLogger(),records=capture.records;
-    const f=await fixture({logger:capture.logger,isInvocationUuidSafe:async()=>{throw Error('private issuer policy failure');}});
-    await f.discover();records.length=0;
-    const result=await f.invoke();
-    const correlation=await capture.waitFor(({data})=>data.stage==='invocation.correlation'&&data.outcome==='unavailable');
-    assert.equal(result.message.body.outcome,'success');
-    assert.equal(correlation.data.causeCode,'ISSUER_POLICY_FAILED');
-    assert.ok(records.length>=4);assert.ok(records.every(({data})=>data.invocationId===undefined));
-    assert.ok(records.every(({data})=>typeof data.diagnosticId==='string'));
-});
-
-test('Gate UUID issuer classification is rechecked against current trust before logging',async()=>{
-    const capture=captureLogger(),records=capture.records;
-    /** @type {() => void} */ let releasePolicy=()=>{};
-    /** @type {() => void} */ let policyStarted=()=>{};
-    const pending=new Promise(resolve=>{releasePolicy=()=>resolve(undefined);});
-    const started=new Promise(resolve=>{policyStarted=()=>resolve(undefined);});
-    const f=await fixture({logger:capture.logger,isInvocationUuidSafe:async()=>{policyStarted();await pending;return true;}});
-    await f.discover();records.length=0;
-    const invocation=f.invoke();await started;
-    await f.desk.removeGate(f.gate.id);releasePolicy();
-    const result=await invocation;
-    const correlation=await capture.waitFor(({data})=>data.stage==='invocation.correlation'&&data.outcome==='unavailable');
-    assert.equal(result.message.body.outcome,'success');assert.equal(f.executions,1);
-    assert.equal(correlation.data.causeCode,'DESK_AUTHORITY_CHANGED');
-    assert.ok(records.every(({data})=>data.invocationId===undefined));
-});
-
-test('Gate UUID issuer classification is rechecked against current attachment before logging',async()=>{
-    const capture=captureLogger(),records=capture.records;
-    /** @type {() => void} */ let releasePolicy=()=>{};
-    /** @type {() => void} */ let policyStarted=()=>{};
-    const pending=new Promise(resolve=>{releasePolicy=()=>resolve(undefined);});
-    const started=new Promise(resolve=>{policyStarted=()=>resolve(undefined);});
-    const f=await fixture({logger:capture.logger,isInvocationUuidSafe:async()=>{policyStarted();await pending;return true;}});
-    await f.discover();records.length=0;
-    const invocation=f.invoke();await started;
-    const revision=f.desk.snapshot().attachments[0].relationshipRevision;
-    await f.desk.detach(f.office,{expectedRelationshipRevision:revision});releasePolicy();
-    const result=await invocation;
-    const correlation=await capture.waitFor(({data})=>data.stage==='invocation.correlation'&&data.outcome==='unavailable');
-    assert.equal(result.message.body.outcome,'success');assert.equal(f.executions,1);
-    assert.equal(correlation.data.causeCode,'DESK_AUTHORITY_CHANGED');
-    assert.ok(records.every(({data})=>data.invocationId===undefined));
-});
-
-test('non-v4 invocation values are never logged even for an allowlisted Gate',async()=>{
-    const capture=captureLogger(),records=capture.records;
-    const f=await fixture({logger:capture.logger,mutateRequest(request){if(request.type==='invocation.request')request.body.invocation='00000000-0000-7000-8000-000000000000';},
-        isInvocationUuidSafe(){return true;}});
-    await f.discover();records.length=0;
-    const result=await f.invoke();
-    const correlation=await capture.waitFor(({data})=>data.stage==='invocation.correlation'&&data.outcome==='unavailable');
-    assert.equal(result.message.body.outcome,'success');
-    assert.equal(correlation.data.causeCode,'INVOCATION_UUID_UNSAFE');
-    assert.ok(records.every(({data})=>data.invocationId===undefined));
-    assert.ok(records.every(({data})=>typeof data.diagnosticId==='string'));
-});
-
-test('issuer classification is not called before Gate signature verification',async()=>{
-    let classifications=0;
-    const f=await fixture({isInvocationUuidSafe(){classifications++;return true;}});
-    const other=await f.wire.createIdentity();
-    const request=f.wire.message('invocation.request',f.context,{deskId:f.identity.deskId,invocation:uuid(),operation:'call',arguments:{}});
-    const compact=await f.wire.sign(request,other);
-    await assert.rejects(()=>f.desk.receive(compact,f.delivery));
-    assert.equal(classifications,0);assert.equal(f.executions,0);
-});
-
-test('a non-terminating issuer policy does not delay Invocation execution',async()=>{
-    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
-    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
-        warn(){},error(){}};}};
-    /** @type {() => void} */ let policyStarted=()=>{};
-    const started=new Promise(resolve=>{policyStarted=()=>resolve(undefined);});
-    const f=await fixture({logger,isInvocationUuidSafe(){policyStarted();return new Promise(()=>{});}});
-    await f.discover();records.length=0;
-    const invocation=f.invoke();await started;
-    let timer;
-    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Invocation was blocked by diagnostic policy')),1000);});
-    const result=await Promise.race([invocation,deadline]);clearTimeout(timer);
-    assert.equal(result.message.body.outcome,'success');assert.equal(f.executions,1);
-    assert.ok(records.every(({data})=>data.invocationId===undefined));
 });
 
 test('Resource exceptions are safe diagnostics and preserve Unknown Outcome',async()=>{
@@ -282,20 +146,22 @@ test('Resource exceptions are safe diagnostics and preserve Unknown Outcome',asy
         /private resource exception|PRIVATE_RESOURCE_CODE|private argument value/);
 });
 
-test('diagnostics never include untrusted Wire identifiers or unresolved Operation values',async()=>{
+test('diagnostics preserve the Invocation identifier and omit Wire message IDs and unresolved Operations',async()=>{
     /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
     const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
         warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},error(){}};}};
-    const secret='wire-private-sentinel',unknownOperation='hiddenroute';
-    const f=await fixture({logger,mutateRequest(request){request.id=secret;if(request.type==='invocation.request')request.body.invocation=secret;}});
+    const messageId='private-wire-message-id',invocationId='request-id:α/1',unknownOperation='hiddenroute';
+    const f=await fixture({logger,mutateRequest(request){request.id=messageId;if(request.type==='invocation.request')request.body.invocation=invocationId;}});
     await f.discover();
-    assert.doesNotMatch(JSON.stringify(records),/wire-private-sentinel/);
+    assert.doesNotMatch(JSON.stringify(records),/private-wire-message-id/);
     records.length=0;
-    const denied=await f.send('invocation.request',{deskId:f.identity.deskId,invocation:secret,operation:unknownOperation,arguments:{}});
+    const denied=await f.send('invocation.request',{deskId:f.identity.deskId,invocation:invocationId,operation:unknownOperation,arguments:{}});
     assert.equal(denied.message.body.outcome,'not_executed');
-    assert.doesNotMatch(JSON.stringify(records),/wire-private-sentinel|hiddenroute/);
+    assert.doesNotMatch(JSON.stringify(records),/private-wire-message-id|hiddenroute/);
     assert.ok(records.some(({data})=>data.stage==='invocation.admission'));
-    assert.equal(records.find(({data})=>data.stage==='invocation.admission').data.operation,undefined);
+    const admission=records.find(({data})=>data.stage==='invocation.admission');
+    assert.equal(admission.data.operation,undefined);
+    assert.equal(admission.data.invocationId,invocationId);
 });
 
 test('a Resource error with a throwing message accessor preserves Unknown Outcome',async()=>{

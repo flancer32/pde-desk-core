@@ -2,9 +2,7 @@ import type {ResourceAdapter} from '@flancer32/pde-desk-api';
 import '@flancer32/pde-wire';
 export type Identity = {id:string; deskId:string; publicJwk:JsonWebKey; privateKey:CryptoKey};
 export type Delivery = {office:string; desk:string; communication:string};
-export type InvocationUuidPolicy = (input:{gateId:string})=>boolean|Promise<boolean>;
 export type DeskOptions = {wire:any; identity:Identity; adapters:readonly ResourceAdapter[]; defaultExposition?:string[];
-    isInvocationUuidSafe?:InvocationUuidPolicy;
     state?:any; save?:(state:any)=>Promise<void>; dispatchOperation?:(input:{operation:ResourceAdapter['operations'][number];
         arguments:import('@flancer32/pde-desk-api').JsonValue;executionContext:import('@flancer32/pde-desk-api').ExecutionContext;
         delivery:Delivery})=>Promise<import('@flancer32/pde-desk-api').ExecutionResult> | import('@flancer32/pde-desk-api').ExecutionResult; logger?:any};
@@ -38,7 +36,6 @@ declare global {
     type Pde_Desk_Core_Options = DeskOptions;
     type Pde_Desk_Core_CreateDesk = (options:Omit<DeskOptions,'wire'>)=>DeskService;
     type Pde_Desk_Core_Identity = Identity;
-    type Pde_Desk_Core_InvocationUuidPolicy = InvocationUuidPolicy;
     type Pde_Desk_Core_GateTrustOptions = GateTrustOptions;
     type Pde_Desk_Core_PolicyContext = PolicyContext;
     type Pde_Desk_Core_Codes = string[];
