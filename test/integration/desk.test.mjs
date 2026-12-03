@@ -7,11 +7,17 @@ const uuid = () => crypto.randomUUID();
 /** @param {any} options */
 async function fixture(options = {}) {
     const baseWire = options.wire ?? createWire({crypto:globalThis.crypto});
-    const wire = options.onVerified ? {...baseWire, async verify(/** @type {string} */ compact, /** @type {JsonWebKey} */ key) {
-        const message = await baseWire.verify(compact,key);
-        options.onVerified(message);
-        return message;
-    }} : baseWire;
+    const wire = options.onVerified||options.sign ? {...baseWire,
+        async verify(/** @type {string} */ compact, /** @type {JsonWebKey} */ key) {
+            const message = await baseWire.verify(compact,key);
+            options.onVerified?.(message);
+            return message;
+        },
+        async sign(/** @type {Pde_Wire_Message} */ message, /** @type {Pde_Wire_Identity} */ identity) {
+            if (options.sign) return options.sign(message,identity,()=>baseWire.sign(message,identity));
+            return baseWire.sign(message,identity);
+        },
+    } : baseWire;
     const gate = await wire.createIdentity();
     const identity = {...await wire.createIdentity(), deskId:uuid()};
     const account = uuid(), office = uuid(), consumer = uuid();
@@ -32,6 +38,7 @@ async function fixture(options = {}) {
     const context = {gate:gate.id,account,consumer,office,desk:'echo'};
     const send = async (/** @type {string} */ type, /** @type {any} */ body, /** @type {any} */ c = context) => {
         const request = wire.message(type,c,body);
+        options.mutateRequest?.(request);
         const compact = await wire.sign(request,gate);
         const signedResult = await desk.receive(compact,delivery);
         const message = signedResult ? await wire.verify(signedResult,identity.publicJwk) : undefined;
@@ -97,7 +104,8 @@ test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',a
     const denied=await f.invoke();
     assert.equal(denied.message.body.outcome,'not_executed');
     assert.deepEqual(records,[{source:'Pde_Desk_Core_Desk',message:'Invocation refused by local Policy',data:{stage:'invocation.admission',
-        messageId:denied.request.id,invocationId:denied.message.body.invocation,operation:'call',outcome:'not_executed',reason:'Desk Policy refused the Operation'}}]);
+        diagnosticId:records[0].data.diagnosticId,operation:'call',outcome:'not_executed',causeCode:'DESK_POLICY_REFUSED',reason:'Desk Policy refused the Operation'}}]);
+    assert.match(records[0].data.diagnosticId,/^[0-9a-f-]{36}$/i);
 });
 
 test('Echo Invocation diagnostics cover admission, Resource result and signed response without payload data',async()=>{
@@ -109,12 +117,10 @@ test('Echo Invocation diagnostics cover admission, Resource result and signed re
     const secret='private echo arguments',result=await f.invoke(undefined,{text:secret});
     assert.equal(result.message.body.outcome,'success');assert.equal(result.message.body.source,'desk');
     assert.deepEqual(records.map(({data})=>data.stage),['invocation.admission','resource.dispatch','resource.result','invocation.response']);
-    for (const {data} of records) {
-        assert.equal(data.messageId,result.request.id);assert.equal(data.invocationId,result.message.body.invocation);
-    }
-    assert.deepEqual(records[2].data,{stage:'resource.result',messageId:result.request.id,invocationId:result.message.body.invocation,
+    for (const {data} of records) assert.equal(data.diagnosticId,records[0].data.diagnosticId);
+    assert.deepEqual(records[2].data,{stage:'resource.result',diagnosticId:records[0].data.diagnosticId,
         operation:'call',resourceOutcome:'execution-success',resourceOrigin:'desk',effects:'none',causeCode:'RESOURCE_COMPLETED'});
-    assert.deepEqual(records[3].data,{stage:'invocation.response',messageId:result.request.id,invocationId:result.message.body.invocation,
+    assert.deepEqual(records[3].data,{stage:'invocation.response',diagnosticId:records[0].data.diagnosticId,
         operation:'call',outcome:'success',source:'desk'});
     assert.doesNotMatch(JSON.stringify(records),/private echo arguments/);
 });
@@ -134,6 +140,44 @@ test('Resource exceptions are safe diagnostics and preserve Unknown Outcome',asy
     assert.ok(failure);assert.equal(failure.data.causeCode,'RESOURCE_EXECUTION_FAILED');assert.equal(failure.data.err.message,'RESOURCE_EXECUTION_FAILED');
     assert.doesNotMatch(JSON.stringify(records.map(({source,message,data})=>({source,message,data:{...data,err:data?.err?.message}}))),
         /private resource exception|PRIVATE_RESOURCE_CODE|private argument value/);
+});
+
+test('diagnostics never include untrusted Wire identifiers or unresolved Operation values',async()=>{
+    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
+        warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},error(){}};}};
+    const secret='wire-private-sentinel',unknownOperation='hiddenroute';
+    const f=await fixture({logger,mutateRequest(request){request.id=secret;if(request.type==='invocation.request')request.body.invocation=secret;}});
+    await f.discover();
+    assert.doesNotMatch(JSON.stringify(records),/wire-private-sentinel/);
+    records.length=0;
+    const denied=await f.send('invocation.request',{deskId:f.identity.deskId,invocation:secret,operation:unknownOperation,arguments:{}});
+    assert.equal(denied.message.body.outcome,'not_executed');
+    assert.doesNotMatch(JSON.stringify(records),/wire-private-sentinel|hiddenroute/);
+    assert.ok(records.some(({data})=>data.stage==='invocation.admission'));
+    assert.equal(records.find(({data})=>data.stage==='invocation.admission').data.operation,undefined);
+});
+
+test('a Resource error with a throwing message accessor preserves Unknown Outcome',async()=>{
+    const records=[];
+    const logger={forSource(){return {debug(){},info(){},warn(){},error(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});}};}};
+    const f=await fixture({logger,execute(){const error=Error();Object.defineProperty(error,'message',{get(){throw Error('private accessor');}});throw error;}});
+    await f.discover();records.length=0;
+    const result=await f.invoke();
+    assert.equal(result.message.body.outcome,'unknown');
+    assert.equal(records[0].data.causeCode,'RESOURCE_EXECUTION_FAILED');
+});
+
+test('failed Invocation response signing is diagnosed without exposing signer errors',async()=>{
+    const records=[];
+    const logger={forSource(){return {debug(){},info(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});},warn(){},
+        error(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});}};}};
+    const f=await fixture({logger,sign(message,identity,signOriginal){if(message.type==='invocation.result')throw Error('private signer error');return signOriginal();}});
+    await f.discover();records.length=0;
+    await assert.rejects(()=>f.invoke(),/Desk response signing failed/);
+    const failure=records.find(({data})=>data.stage==='invocation.response');
+    assert.ok(failure);assert.equal(failure.data.causeCode,'RESPONSE_SIGNING_FAILED');assert.equal(failure.data.outcome,'unknown');
+    assert.doesNotMatch(JSON.stringify(records),/private signer error/);
 });
 
 test('diagnostic writer failures do not change the signed Echo result',async()=>{
@@ -527,6 +571,9 @@ test('a Gate approval captured before revoke cannot restore the old Gate state',
 });
 
 test('an Invocation waiting on persistence rechecks Gate trust before execution', async () => {
+    const records=[];
+    const logger={forSource(){return {debug(){},info(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});},
+        warn(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});},error(){}};}};
     let holdSave = false;
     /** @type {() => void} */ let releaseSave = () => {};
     /** @type {() => void} */ let saveStarted = () => {};
@@ -535,10 +582,12 @@ test('an Invocation waiting on persistence rechecks Gate trust before execution'
     const started = new Promise(resolve=>{saveStarted=()=>resolve(undefined);});
     const verified = new Promise(resolve=>{verifiedInvocation=()=>resolve(undefined);});
     const f = await fixture({
+        logger,
         onVerified(/** @type {Pde_Wire_Message} */ message) {if (message.type==='invocation.request') verifiedInvocation();},
         async save() {if (holdSave) {holdSave=false; saveStarted(); await maySave;}},
     });
     await f.discover();
+    records.length=0;
     holdSave = true;
     const removing = f.desk.removeGate(f.gate.id);
     await started;
@@ -549,4 +598,7 @@ test('an Invocation waiting on persistence rechecks Gate trust before execution'
     await removing;
     assert.equal((await invocation).message.body.outcome,'not_executed');
     assert.equal(f.executions,0);
+    const refusal=records.find(({data})=>data.stage==='invocation.admission');
+    assert.ok(refusal);assert.equal(refusal.data.causeCode,'DESK_AUTHORITY_CHANGED');
+    assert.doesNotMatch(JSON.stringify(records),new RegExp(`${f.gate.id}|${f.context.consumer}`));
 });

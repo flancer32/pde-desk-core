@@ -162,12 +162,21 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     };
     /** @param {Pde_Wire_Message} request @param {string} type @param {any} body @returns {Promise<string>} */
     const response = (request, type, body) => wire.sign(wire.message(type, request.context, body, request.id), identity);
-    /** @param {Pde_Wire_Message} request @param {string} reason @returns {Promise<string>} */
-    const refused = (request, reason) => response(request, 'invocation.result', {deskId: identity.deskId, invocation: request.body.invocation,
-        outcome: 'not_executed', source: 'desk', reason});
+    /** @param {Pde_Wire_Message} request @param {any} body @param {string} diagnosticId @returns {Promise<string>} */
+    const invocationResponse = async (request,body,diagnosticId) => {
+        try {return await response(request,'invocation.result',body);}
+        catch {
+            diagnostic('error','Invocation response signing failed',{stage:'invocation.response',diagnosticId,outcome:'unknown',causeCode:'RESPONSE_SIGNING_FAILED'});
+            throw Error('Desk response signing failed');
+        }
+    };
+    /** @param {Pde_Wire_Message} request @param {string} reason @param {string} diagnosticId @returns {Promise<string>} */
+    const refused = (request, reason,diagnosticId) => invocationResponse(request,{deskId: identity.deskId, invocation: request.body.invocation,
+        outcome: 'not_executed', source: 'desk', reason},diagnosticId);
     /** @param {Pde_Wire_Message} request @param {Pde_Desk_Core_Channel} channel @param {Pde_Desk_Core_Delivery} delivery @param {any} verifiedState @returns {Promise<string>} */
     const process = async (request, channel, delivery, verifiedState) => {
         const c = request.context;
+        const diagnosticId=crypto.randomUUID();
         if (c.office !== delivery.office || c.desk !== undefined && c.desk !== delivery.desk) throw Error('Wrong Desk attachment');
         if (request.body.deskId !== identity.deskId) throw Error('Wrong Desk identity');
         /** Initialize a missing relationship only after request provenance and attachment verification. @returns {Promise<boolean>} */
@@ -192,7 +201,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             const active = await initialize();
             const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
             const ok = active && !!consumer && !consumer.removed;
-            diagnostic('debug','Discovery completed',{stage:'discovery.admission',messageId:request.id,office:c.office,desk:c.desk,outcome:ok?'accepted':'refused'});
+            diagnostic('debug','Discovery completed',{stage:'discovery.admission',diagnosticId,office:c.office,desk:c.desk,outcome:ok?'accepted':'refused'});
             return response(request, 'discovery.result', {deskId: identity.deskId, ok,
                 operations: ok ? consumer.policy.map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
                 ...ok ? {} : {reason: 'Consumer is not authorized'}});
@@ -202,24 +211,26 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         const operation = operations.get(request.body.operation);
         if (!active || !operation || !policyAllows(request, operation.code)) {
             const reason='Desk Policy refused the Operation';
-            diagnostic('warn','Invocation refused by local Policy',{stage:'invocation.admission',messageId:request.id,
-                invocationId:request.body.invocation,operation:request.body.operation,outcome:'not_executed',reason});
-            return refused(request,reason);
+            diagnostic('warn','Invocation refused by local Policy',{stage:'invocation.admission',diagnosticId,
+                ...(operation?{operation:operation.code}:{}),outcome:'not_executed',causeCode:'DESK_POLICY_REFUSED',reason});
+            return refused(request,reason,diagnosticId);
         }
         // Recheck the current channel, Policy and Gate trust after any persistence already in flight.
         await writing;
-        channelAt(delivery);
-        if (channels.get(delivery.office) !== channel || !current.gates.some((/** @type {any} */ g) => g.gate === c.gate) ||
-            !policyAllows(request, operation.code)) return refused(request, 'Desk authority changed before execution');
-        diagnostic('info','Invocation admitted at Desk',{stage:'invocation.admission',messageId:request.id,
-            invocationId:request.body.invocation,operation:operation.code,outcome:'accepted'});
+        const channelCurrent=channels.get(delivery.office)===channel&&channel.state==='open'&&channel.communication===delivery.communication&&
+            channel.desk===delivery.desk&&!!attachmentAt(delivery),gateTrusted=current.gates.some((/** @type {any} */ g) => g.gate === c.gate);
+        if (!channelCurrent||!gateTrusted||!policyAllows(request, operation.code)) {
+            diagnostic('warn','Invocation authority changed before Resource dispatch',{stage:'invocation.admission',diagnosticId,
+                operation:operation.code,outcome:'not_executed',causeCode:'DESK_AUTHORITY_CHANGED'});
+            return refused(request, 'Desk authority changed before execution',diagnosticId);
+        }
+        diagnostic('info','Invocation admitted at Desk',{stage:'invocation.admission',diagnosticId,operation:operation.code,outcome:'accepted'});
         let execution;
         try {
             // No asynchronous gap between the final local Policy decision and Resource initiation.
             const consumer = Object.freeze({gateId: c.gate, accountId: c.account, consumerId: c.consumer});
             const executionContext = Object.freeze({invocationId: request.body.invocation, consumer});
-            diagnostic('info','Resource dispatch started',{stage:'resource.dispatch',messageId:request.id,
-                invocationId:request.body.invocation,operation:operation.code});
+            diagnostic('info','Resource dispatch started',{stage:'resource.dispatch',diagnosticId,operation:operation.code});
             const returned = dispatchOperation
                 ? await dispatchOperation({operation, arguments:detach(request.body.arguments), executionContext, delivery})
                 : await operation.execute(detach(request.body.arguments), executionContext);
@@ -233,17 +244,19 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             execution = {outcome: (/** @type {Record<string,string>} */ ({'execution-success': 'success', 'execution-error': 'execution_error',
                 'not-executed': 'not_executed', 'unknown-outcome': 'unknown'}))[returned.outcome],
                 source: 'desk', reason: report.reason, ...Object.hasOwn(returned, 'data') ? {result: detach(returned.data)} : {}};
-            diagnostic('info','Resource result validated',{stage:'resource.result',messageId:request.id,invocationId:request.body.invocation,
+            diagnostic('info','Resource result validated',{stage:'resource.result',diagnosticId,
                 operation:operation.code,resourceOutcome:returned.outcome,resourceOrigin:report.origin,effects:report.effects,
                 causeCode:returned.outcome==='execution-success'?'RESOURCE_COMPLETED':`RESOURCE_${returned.outcome.replaceAll('-','_').toUpperCase()}`});
         } catch (error) {
-            const causeCode=error instanceof Error&&error.message==='Invalid Resource result'?'RESOURCE_EVIDENCE_INVALID':'RESOURCE_EXECUTION_FAILED';
-            diagnostic('error','Resource did not provide valid final execution evidence',{stage:'resource.result',messageId:request.id,
-                invocationId:request.body.invocation,operation:operation.code,outcome:'unknown',causeCode,err:Error(causeCode)});
+            let invalidEvidence=false;
+            try {invalidEvidence=error instanceof Error&&Object.getOwnPropertyDescriptor(error,'message')?.value==='Invalid Resource result';} catch {}
+            const causeCode=invalidEvidence?'RESOURCE_EVIDENCE_INVALID':'RESOURCE_EXECUTION_FAILED';
+            diagnostic('error','Resource did not provide valid final execution evidence',{stage:'resource.result',diagnosticId,
+                operation:operation.code,outcome:'unknown',causeCode,err:Error(causeCode)});
             execution = {outcome: 'unknown', source: 'desk', reason: 'Resource execution did not supply valid final evidence'};
         }
-        const signedResponse=await response(request, 'invocation.result', {deskId: identity.deskId, invocation: request.body.invocation, ...execution});
-        diagnostic('info','Invocation response signed at Desk',{stage:'invocation.response',messageId:request.id,invocationId:request.body.invocation,
+        const signedResponse=await invocationResponse(request,{deskId: identity.deskId, invocation: request.body.invocation, ...execution},diagnosticId);
+        diagnostic('info','Invocation response signed at Desk',{stage:'invocation.response',diagnosticId,
             operation:operation.code,outcome:execution.outcome,source:execution.source});
         return signedResponse;
     };
