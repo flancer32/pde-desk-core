@@ -96,8 +96,8 @@ test('live Discovery and Invocation use current Desk Policy', async () => {
 });
 
 test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',async()=>{
-    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
-    const logger={forSource(/** @type {string} */ source){return {debug(){},info(){},warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},error(){}};}};
+    /** @type {{source:string,message:string,data:Record<string, any>}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(){},warn(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},error(){}};}};
     const f=await fixture({logger});
     await f.discover();
     await f.desk.updateConsumerPolicy(f.desk.listConsumerPolicies()[0].context,['call'],[]);
@@ -110,12 +110,12 @@ test('Desk refusal diagnostic keeps its safe cause and Invocation correlation',a
 });
 
 test('Echo Invocation diagnostics cover admission, Resource result and signed response without payload data',async()=>{
-    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
-    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
-        warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
-        error(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});}};}};
+    /** @type {{source:string,message:string,data:Record<string, any>}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},
+        warn(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},
+        error(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});}};}};
     const invocationId='request-id:α/1';
-    const f=await fixture({logger,mutateRequest(request){if(request.type==='invocation.request')request.body.invocation=invocationId;}});
+    const f=await fixture({logger,mutateRequest(/** @type {Pde_Wire_Message} */ request){if(request.type==='invocation.request')request.body.invocation=invocationId;}});
     await f.discover();records.length=0;
     const secret='private echo arguments',result=await f.invoke(undefined,{text:secret});
     assert.equal(result.message.body.outcome,'success');assert.equal(result.message.body.source,'desk');
@@ -130,10 +130,10 @@ test('Echo Invocation diagnostics cover admission, Resource result and signed re
 });
 
 test('Resource exceptions are safe diagnostics and preserve Unknown Outcome',async()=>{
-    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
-    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
-        warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
-        error(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});}};}};
+    /** @type {{source:string,message:string,data:Record<string, any>}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},
+        warn(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},
+        error(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});}};}};
     const exception='private resource exception',privateCode='PRIVATE_RESOURCE_CODE',privateValue='private argument value',
         f=await fixture({logger,execute:()=>{throw Object.assign(Error(exception),{code:privateCode});}});
     await f.discover();records.length=0;
@@ -147,11 +147,11 @@ test('Resource exceptions are safe diagnostics and preserve Unknown Outcome',asy
 });
 
 test('diagnostics preserve the Invocation identifier and omit Wire message IDs and unresolved Operations',async()=>{
-    /** @type {{source:string,message:string,data:unknown}[]} */ const records=[];
-    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},
-        warn(/** @type {string} */ message,/** @type {unknown} */ data){records.push({source,message,data});},error(){}};}};
+    /** @type {{source:string,message:string,data:Record<string, any>}[]} */ const records=[];
+    const logger={forSource(/** @type {string} */ source){return {debug(){},info(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},
+        warn(/** @type {string} */ message,/** @type {Record<string, any>} */ data){records.push({source,message,data});},error(){}};}};
     const messageId='private-wire-message-id',invocationId='request-id:α/1',unknownOperation='hiddenroute';
-    const f=await fixture({logger,mutateRequest(request){request.id=messageId;if(request.type==='invocation.request')request.body.invocation=invocationId;}});
+    const f=await fixture({logger,mutateRequest(/** @type {Pde_Wire_Message} */ request){request.id=messageId;if(request.type==='invocation.request')request.body.invocation=invocationId;}});
     await f.discover();
     assert.doesNotMatch(JSON.stringify(records),/private-wire-message-id/);
     records.length=0;
@@ -160,12 +160,13 @@ test('diagnostics preserve the Invocation identifier and omit Wire message IDs a
     assert.doesNotMatch(JSON.stringify(records),/private-wire-message-id|hiddenroute/);
     assert.ok(records.some(({data})=>data.stage==='invocation.admission'));
     const admission=records.find(({data})=>data.stage==='invocation.admission');
+    if (!admission) throw Error('Missing invocation admission diagnostic');
     assert.equal(admission.data.operation,undefined);
     assert.equal(admission.data.invocationId,invocationId);
 });
 
 test('a Resource error with a throwing message accessor preserves Unknown Outcome',async()=>{
-    const records=[];
+    /** @type {{message:string,data:Record<string, any>}[]} */ const records=[];
     const logger={forSource(){return {debug(){},info(){},warn(){},error(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});}};}};
     const f=await fixture({logger,execute(){const error=Error();Object.defineProperty(error,'message',{get(){throw Error('private accessor');}});throw error;}});
     await f.discover();records.length=0;
@@ -175,10 +176,10 @@ test('a Resource error with a throwing message accessor preserves Unknown Outcom
 });
 
 test('failed Invocation response signing is diagnosed without exposing signer errors',async()=>{
-    const records=[];
+    /** @type {{message:string,data:Record<string, any>}[]} */ const records=[];
     const logger={forSource(){return {debug(){},info(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});},warn(){},
         error(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});}};}};
-    const f=await fixture({logger,sign(message,identity,signOriginal){if(message.type==='invocation.result')throw Error('private signer error');return signOriginal();}});
+    const f=await fixture({logger,sign(/** @type {Pde_Wire_Message} */ message,/** @type {Pde_Wire_Identity} */ identity,/** @type {()=>Promise<string>} */ signOriginal){if(message.type==='invocation.result')throw Error('private signer error');return signOriginal();}});
     await f.discover();records.length=0;
     await assert.rejects(()=>f.invoke(),/Desk response signing failed/);
     const failure=records.find(({data})=>data.stage==='invocation.response');
@@ -312,17 +313,17 @@ test('a legacy-unknown store activates only a pair explicitly re-enrolled with a
 
 test('Office revoke is conditional on the relationship revision and cannot remove a replacement', async () => {
     const f = await fixture();
-    const revision = f.desk.snapshot().attachments.find(item=>item.office===f.office).relationshipRevision;
+    const revision = f.desk.snapshot().attachments.find((/** @type {{office:string;relationshipRevision:number}} */ item)=>item.office===f.office).relationshipRevision;
     await assert.rejects(f.desk.detach(f.office,{expectedRelationshipRevision:revision+1}),/relationship changed/);
-    assert.ok(f.desk.snapshot().attachments.some(item=>item.office===f.office));
+    assert.ok(f.desk.snapshot().attachments.some((/** @type {{office:string;relationshipRevision:number}} */ item)=>item.office===f.office));
     assert.equal((await f.discover()).message.body.ok,true,'stale revoke preserved the live channel');
     await f.desk.detach(f.office,{expectedRelationshipRevision:revision});
-    assert.equal(f.desk.snapshot().attachments.some(item=>item.office===f.office),false);
+    assert.equal(f.desk.snapshot().attachments.some((/** @type {{office:string;relationshipRevision:number}} */ item)=>item.office===f.office),false);
 });
 
 test('detach persistence failure does not resurrect an explicitly closed channel', async () => {
     let holdSave=false, saveStarted=()=>{}, releaseSave=()=>{};
-    const saveReady=new Promise(resolve=>{saveStarted=resolve;}), saveBarrier=new Promise(resolve=>{releaseSave=resolve;});
+    const saveReady=new Promise(resolve=>{saveStarted=()=>resolve(undefined);}), saveBarrier=new Promise(resolve=>{releaseSave=()=>resolve(undefined);});
     const f=await fixture({async save(){if (holdSave) {holdSave=false;saveStarted();await saveBarrier;throw Error('persistence failed');}}});
     holdSave=true;
     const removing=f.desk.detach(f.office);
@@ -330,7 +331,7 @@ test('detach persistence failure does not resurrect an explicitly closed channel
     f.desk.closeCommunication(f.delivery);
     releaseSave();
     await assert.rejects(removing, /save|persistence|closed/i);
-    assert.ok(f.desk.snapshot().attachments.some(item=>item.office===f.office));
+    assert.ok(f.desk.snapshot().attachments.some((/** @type {{office:string;relationshipRevision:number}} */ item)=>item.office===f.office));
     await assert.rejects(f.discover(), /Stale or unauthenticated attachment channel/);
 });
 
@@ -487,10 +488,10 @@ test('Gate tombstones require explicit approval across Gate ID and origin substi
 
 test('attachment and Gate trust guards run inside the serialized persistence commit',async()=>{
     const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()};
-    let holdSave=false,entered=()=>{},release=()=>{},saveBarrier=Promise.resolve();
+    let holdSave=false,entered=()=>{},release=()=>{},saveBarrier=Promise.resolve(undefined);
     const desk=createDesk({wire,identity,adapters:[],defaultExposition:[],save:async()=>{if(holdSave){holdSave=false;entered();await saveBarrier;}}});
-    const pauseSave=()=>{holdSave=true;let started;const enteredSave=new Promise(resolve=>{started=resolve;});
-        saveBarrier=new Promise(resolve=>{release=resolve;});entered=started;return {started:enteredSave,release:()=>release()};};
+    const pauseSave=()=>{holdSave=true;let started=()=>{};const enteredSave=new Promise(resolve=>{started=()=>resolve(undefined);});
+        saveBarrier=new Promise(resolve=>{release=()=>resolve(undefined);});entered=started;return {started:enteredSave,release:()=>release()};};
     const pause=pauseSave();
     const first=desk.attach({office:uuid(),desk:'first',label:'First'});
     await pause.started;
@@ -522,8 +523,8 @@ test('offline channel activation rechecks the saved revision in Desk owner order
     const office=uuid(),revision=await desk.attach({office,desk:'echo',label:'Echo',origin:'https://office.example',officePublicJwk:(await wire.createIdentity()).publicJwk});
     const delivery={office,desk:'echo',communication:uuid()},before=desk.snapshot();
     let published=0,attemptCurrent=true;
-    holdSave=true;let begin;const saveStarted=new Promise(resolve=>{begin=resolve;});
-    const saveBarrier=new Promise(resolve=>{release=resolve;});barrier=saveBarrier;started=begin;
+    holdSave=true;let begin=()=>{};const saveStarted=new Promise(resolve=>{begin=()=>resolve(undefined);});
+    const saveBarrier=new Promise(resolve=>{release=()=>resolve(undefined);});barrier=saveBarrier;started=begin;
     const blocker=desk.attach({office:uuid(),desk:'other',label:'Other'});await saveStarted;
     const activation=desk.activateCommunication(delivery,{expectedRelationshipRevision:revision,validateCurrent:()=>attemptCurrent,
         publish(){published++;}});
@@ -533,10 +534,10 @@ test('offline channel activation rechecks the saved revision in Desk owner order
     await removal;
     assert.equal(published,0,'a stale proof cannot publish the channel');
     const after=desk.snapshot();
-    assert.equal(after.attachments.some(item=>item.office===office),false);
-    assert.equal(after.attachments.some(item=>item.desk==='other'),true);
+    assert.equal(after.attachments.some((/** @type {{office:string}} */ item)=>item.office===office),false);
+    assert.equal(after.attachments.some((/** @type {{desk:string}} */ item)=>item.desk==='other'),true);
     assert.deepEqual(after.consumers,before.consumers,'reconnect and removal do not expand Consumer permissions');
-    assert.equal(after.attachmentHistory.filter(item=>item.office===office).at(-1)?.state,'removed');
+    assert.equal(after.attachmentHistory.filter((/** @type {{office:string}} */ item)=>item.office===office).at(-1)?.state,'removed');
     assert.equal(saves,3,'activation itself performs no authority persistence write');
 });
 
@@ -554,9 +555,9 @@ test('a Gate approval captured before revoke cannot restore the old Gate state',
     /** @type {() => void} */ let releaseThumbprint=()=>{};
     /** @type {(value?:unknown) => void} */ let thumbprintStarted=()=>{};
     let delayed=false;
-    const started=new Promise(resolve=>{thumbprintStarted=resolve;});
-    const barrier=new Promise(resolve=>{releaseThumbprint=resolve;});
-    const wire={...baseWire,async thumbprint(publicJwk){
+    const started=new Promise(resolve=>{thumbprintStarted=()=>resolve(undefined);});
+    const barrier=new Promise(resolve=>{releaseThumbprint=()=>resolve(undefined);});
+    const wire={...baseWire,async thumbprint(/** @type {JsonWebKey} */ publicJwk){
         if (delayed && publicJwk.x===gate.publicJwk.x) {delayed=false;thumbprintStarted();await barrier;}
         return baseWire.thumbprint(publicJwk);
     }};
@@ -572,12 +573,12 @@ test('a Gate approval captured before revoke cannot restore the old Gate state',
     await desk.removeGate(gate.id);
     releaseThumbprint();
     await assert.rejects(stale,/Gate state changed/);
-    assert.equal(desk.snapshot().gates.some(item=>item.gate===gate.id),false);
+    assert.equal(desk.snapshot().gates.some((/** @type {{gate:string}} */ item)=>item.gate===gate.id),false);
     assert.equal(desk.snapshot().gateHistory.at(-1).state,'removed');
 });
 
 test('an Invocation waiting on persistence rechecks Gate trust before execution', async () => {
-    const records=[];
+    /** @type {{message:string,data:Record<string, any>}[]} */ const records=[];
     const logger={forSource(){return {debug(){},info(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});},
         warn(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});},error(){}};}};
     let holdSave = false;

@@ -57,9 +57,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         !Array.isArray(current.attachmentHistory)||!Array.isArray(current.gateHistory)||current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
     /** @param {any} rows @param {any} match @returns {any} */
-    const latestHistory=(rows,match)=>rows.filter(match).sort((a,b)=>b.generation-a.generation)[0];
+    const latestHistory=(rows,match)=>rows.filter(match).sort((/** @type {any} */ a,/** @type {any} */ b)=>b.generation-a.generation)[0];
     /** @param {any} rows @param {any} match @returns {number} */
-    const nextHistoryGeneration=(rows,match)=>Math.max(0,...rows.filter(match).map(a=>a.generation))+1;
+    const nextHistoryGeneration=(rows,match)=>Math.max(0,...rows.filter(match).map((/** @type {any} */ a)=>a.generation))+1;
     /**
      * Return the Gate-owned state which an approval must not silently cross.
      * The projection deliberately includes the exact origin binding and the
@@ -384,7 +384,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             // The channel is closed only after the conditional revision check
             // inside the serialized commit. A stale revoke must not tear down
             // a newer attachment's live channel.
-            let removedChannel;
+            /** @type {Pde_Desk_Core_Channel|undefined} */ let removedChannel;
             try {
                 const result = await commit(next => {
                 const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office);

@@ -46,7 +46,7 @@ declare global {
     type Pde_Desk_Core_AsyncAction = () => Promise<any>;
     type Pde_Desk_Core_MessagePromise = Promise<string|undefined>;
     type Pde_Desk_Core_Action = (state:any)=>any;
-    type Pde_Desk_Core_Channel = {communication:string; desk:string};
+    type Pde_Desk_Core_Channel = {communication:string; desk:string; state:'open'|'replacing'|'detaching'};
     type Pde_Desk_Core_Service = DeskService;
     type Pde_Desk_Core_Desk = ReturnType<typeof import('./src/Desk.mjs').default>;
     type Pde_Desk_Core_Desk__createDesk = typeof import('./src/Desk.mjs').createDesk;
