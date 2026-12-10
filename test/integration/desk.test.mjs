@@ -509,7 +509,9 @@ test('attachment and Gate trust guards run inside the serialized persistence com
     await assert.rejects(binding,/attempt is no longer current/);
     assert.equal(desk.snapshot().attachments[0].officePublicJwk,undefined,'expired Office key binding did not commit');
 
-    const pauseAgain=pauseSave();const removing=desk.setDefaultExposition(desk.snapshot().attachments[1].office,[]);await pauseAgain.started;
+    const target=desk.snapshot().attachments[1],pauseAgain=pauseSave();
+    const removing=desk.setDefaultExposition(target.office,[],{expectedRelationshipRevision:target.relationshipRevision,
+        expectedDefaultExposition:target.defaultExposition});await pauseAgain.started;
     let trustCurrent=true;const staleTrust=desk.trustGate((await wire.createIdentity()).publicJwk,{origin:'https://gate.example',validateCurrent:()=>trustCurrent});
     trustCurrent=false;pauseAgain.release();await removing;
     await assert.rejects(staleTrust,/attempt is no longer current/);

@@ -479,12 +479,20 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             // A later trust of this key must not restore Consumer Access enrolled under it.
             for (const consumer of next.consumers) if (consumer.gate === gate) consumer.removed = true;
         });},
-        /** @param {string} office @param {Pde_Desk_Core_Codes} value */
-        async setDefaultExposition(office, value) {
+        /** @param {string} office @param {Pde_Desk_Core_Codes} value
+         * @param {{expectedRelationshipRevision:number;expectedDefaultExposition:Pde_Desk_Core_Codes}} guard */
+        async setDefaultExposition(office, value, guard) {
             const policy = codes(value);
+            if(!guard||!Number.isSafeInteger(guard.expectedRelationshipRevision)||guard.expectedRelationshipRevision<1)
+                throw Error('Current attachment revision is required');
+            const expected = codes(guard.expectedDefaultExposition);
             return commit(next => {
                 const attachment = next.attachments.find((/** @type {any} */ a) => a.office === office);
                 if (!attachment) throw Error('Unknown attachment');
+                if(attachment.relationshipRevision!==guard.expectedRelationshipRevision)throw Error('Office attachment changed');
+                const current=codes(attachment.defaultExposition);
+                if(current.length!==expected.length||current.some((/** @type {string} */ code,/** @type {number} */ index)=>code!==expected[index]))
+                    throw Error('Default Exposition changed');
                 attachment.defaultExposition = policy;
             });
         },

@@ -20,7 +20,7 @@ export interface DeskService {
     /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */
     bindOfficeKey(office:string,officePublicJwk:JsonWebKey,relationshipRevision:number,validateCurrent?:()=>boolean):Promise<number>;
     detach(office:string,options?:{expectedRelationshipRevision?:number}):Promise<any>; trustGate(publicJwk:JsonWebKey,options?:GateTrustOptions):Promise<string>; removeGate(gate:string):Promise<any>;
-    setDefaultExposition(office:string,codes:string[]):Promise<any>;
+    setDefaultExposition(office:string,codes:string[],guard:{expectedRelationshipRevision:number;expectedDefaultExposition:string[]}):Promise<any>;
     /** Detached local enrollments; does not establish Gate OAuth activity or confer authority. */
     listConsumerPolicies():ConsumerPolicy[];
     /** Save only if the selected enrollment still has the expected effective Policy. */
