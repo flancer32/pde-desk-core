@@ -100,6 +100,12 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         if (attachment.relationshipRevision === undefined) attachment.relationshipRevision = 0;
         if (!Number.isSafeInteger(attachment.relationshipRevision) || attachment.relationshipRevision < 0 ||
             attachment.relationshipRevision > current.attachmentRevision) throw Error('Invalid relationship revision');
+        if(attachment.officeMetadata!==undefined&&(!Array.isArray(attachment.officeMetadata)||attachment.officeMetadata.some((/** @type {any} */ metadata)=>
+            !gateId(metadata?.gate)||!uuid(metadata?.account)||metadata.office!==attachment.office||!route(metadata?.officeCode)||
+            !current.gates.some((/** @type {any} */ gate)=>gate.gate===metadata.gate)||metadata.source!=='office-channel'||
+            !Number.isSafeInteger(metadata.observedAt)||metadata.observedAt<0)||
+            new Set(attachment.officeMetadata.map((/** @type {any} */ metadata)=>JSON.stringify([metadata.gate,metadata.account]))).size!==attachment.officeMetadata.length))
+            throw Error('Invalid Office display metadata');
         attachment.defaultExposition = codes(attachment.defaultExposition);
     }
     if (new Set(current.attachments.map((/** @type {any} */ a) => a.office)).size !== current.attachments.length ||
@@ -125,6 +131,17 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         typeof consumer.removed !== 'boolean' || typeof consumer.detached !== 'boolean' ||
         !consumer.removed && !current.attachments.some((/** @type {any} */ a) => a.office === consumer.office && a.desk === consumer.desk))
             throw Error('Invalid local Consumer relationship');
+        for(const metadata of [consumer.officeMetadata,consumer.consumerMetadata])if(metadata!==undefined&&metadata!==null&&
+            (!metadata||metadata.source!=='office-channel'||!Number.isSafeInteger(metadata.observedAt)||metadata.observedAt<0))
+            throw Error('Invalid Consumer display metadata');
+        if(consumer.officeMetadata!==undefined&&consumer.officeMetadata!==null&&
+            (typeof consumer.officeMetadata.officeCode!=='string'||!route(consumer.officeMetadata.officeCode)))
+            throw Error('Invalid Office display metadata');
+        if(consumer.consumerMetadata!==undefined&&consumer.consumerMetadata!==null&&
+            consumer.consumerMetadata.name!==null&&(typeof consumer.consumerMetadata.name!=='string'||
+                consumer.consumerMetadata.name!==consumer.consumerMetadata.name.normalize('NFC').trim()||
+                [...consumer.consumerMetadata.name].length>120||/[\u0000-\u001f\u007f-\u009f]/u.test(consumer.consumerMetadata.name)))
+            throw Error('Invalid Consumer display metadata');
         consumer.policy = codes(consumer.policy);
     }
     const initial = codes(defaultExposition);
@@ -271,9 +288,13 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         listConsumerPolicies() {
             return current.consumers.filter((/** @type {any} */ consumer) => !consumer.removed).map((/** @type {any} */ consumer) => {
                 const attachment = current.attachments.find((/** @type {any} */ a) => a.office === consumer.office && a.desk === consumer.desk);
+                const officeMetadata=attachment.officeMetadata?.find((/** @type {any} */ item)=>item.gate===consumer.gate&&item.account===consumer.account);
                 return {context:{deskId:identity.deskId, gate:consumer.gate, account:consumer.account,
                     consumer:consumer.consumer, office:consumer.office, desk:consumer.desk},
-                officeLabel:attachment.label, gateOAuthStatus:'unknown', policy:[...consumer.policy]};
+                deskLabel:attachment.label, officeName:officeMetadata?.officeCode,
+                consumerName:consumer.consumerMetadata?.name, officeMetadata:officeMetadata?detach(officeMetadata):undefined,
+                consumerMetadata:consumer.consumerMetadata?detach(consumer.consumerMetadata):undefined,
+                gateOAuthStatus:'unknown', policy:[...consumer.policy]};
             });
         },
         /** @param {any} input */
@@ -476,6 +497,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 (/** @type {any} */ item)=>item.gate===gate&&item.origin===origin),state:'removed'});
             next.gates = next.gates.filter((/** @type {any} */ g) => g.gate !== gate);
             if (next.gateOrigins) next.gateOrigins = next.gateOrigins.filter((/** @type {any} */ record) => record.gate !== gate);
+            for(const attachment of next.attachments)if(attachment.officeMetadata)
+                attachment.officeMetadata=attachment.officeMetadata.filter((/** @type {any} */ item)=>item.gate!==gate);
             // A later trust of this key must not restore Consumer Access enrolled under it.
             for (const consumer of next.consumers) if (consumer.gate === gate) consumer.removed = true;
         });},
@@ -511,6 +534,43 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                         throw Error('Consumer Policy changed');
                     consumer.policy = policy;
                 });
+        },
+        /** Apply descriptive observations only to existing local relationships over their current authenticated Office channel.
+         * @param {{delivery:Pde_Desk_Core_Delivery;gate:string;account:string;office:string;desk:string;deskId:string;
+         * officeCode?:string;officeObservedAt?:number;consumers?:{consumer:string;name:string|null;observedAt:number}[]}} input
+         */
+        async updateRelationshipMetadata(input) {
+            const {delivery,gate,account,office,desk,deskId,officeCode,officeObservedAt,consumers=[]}=input??{};
+            if(!delivery||delivery.office!==office||delivery.desk!==desk||deskId!==identity.deskId||!gateId(gate)||!uuid(account)||
+                !uuid(office)||!route(desk)||officeCode!==undefined&&(!route(officeCode)||typeof officeObservedAt!=='number'||
+                    !Number.isSafeInteger(officeObservedAt)||officeObservedAt<0)||
+                !Array.isArray(consumers)||consumers.some(item=>!uuid(item?.consumer)||item.name!==null&&
+                    (typeof item.name!=='string'||item.name!==item.name.normalize('NFC').trim()||[...item.name].length>120||/[\u0000-\u001f\u007f-\u009f]/u.test(item.name))||
+                    !Number.isSafeInteger(item.observedAt)||item.observedAt<0)||new Set(consumers.map(item=>item.consumer)).size!==consumers.length)
+                throw Error('Invalid Office display metadata');
+            const channel=channelAt(delivery);
+            return commit(next=>{
+                if(channels.get(office)!==channel||channel.state!=='open'||channel.communication!==delivery.communication||channel.desk!==desk)
+                    throw Error('Office channel changed before metadata commit');
+                const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office&&item.desk===desk);
+                if(!attachment)throw Error('Office attachment changed before metadata commit');
+                /** @type {any[]} */ const known=next.consumers.filter((/** @type {any} */ item)=>!item.removed&&!item.detached&&item.gate===gate&&item.account===account&&item.office===office&&
+                    item.desk===desk&&item.desk===delivery.desk);
+                const trusted=next.gates.some((/** @type {any} */ item)=>item.gate===gate);
+                if(!trusted)throw Error('Office metadata Gate is not trusted by this Desk');
+                if(officeCode!==undefined){
+                    attachment.officeMetadata??=[];
+                    const metadata=attachment.officeMetadata.find((/** @type {any} */ item)=>item.gate===gate&&item.account===account),
+                        observation={gate,account,office,officeCode,source:'office-channel',observedAt:officeObservedAt};
+                    if(metadata)Object.assign(metadata,observation);else attachment.officeMetadata.push(observation);
+                }
+                for(const observation of consumers){
+                    const item=known.find((/** @type {any} */ value)=>value.consumer===observation.consumer);
+                    if(item)item.consumerMetadata={name:observation.name,source:'office-channel',observedAt:observation.observedAt};
+                }
+                return {updatedConsumers:consumers.filter((/** @type {any} */ item)=>known.some((/** @type {any} */ value)=>value.consumer===item.consumer)).length,
+                    updatedOffice:officeCode!==undefined&&trusted};
+            });
         },
         /** @param {any} context */
         async removeConsumer(context) {return commit(next => {

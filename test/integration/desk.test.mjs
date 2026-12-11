@@ -75,6 +75,47 @@ test('first Invocation initializes Default Exposition before applying its Policy
     assert.equal(f.executions,1);
 });
 
+test('authenticated Office metadata updates only known relationships and survives Core restoration',async()=>{
+    let persisted=/** @type {any} */ (null);
+    const f=await fixture({save:async(/** @type {any} */ state)=>{persisted=state;}});
+    const officeInput={delivery:f.delivery,gate:f.gate.id,account:f.account,office:f.office,desk:'echo',deskId:f.identity.deskId,
+        officeCode:'work',officeObservedAt:99,consumers:[]};
+    assert.deepEqual(await f.desk.updateRelationshipMetadata(officeInput),{updatedConsumers:0,updatedOffice:true});
+    assert.equal(f.desk.listConsumerPolicies().length,0,'Office metadata is available before a Consumer Policy exists');
+    assert.deepEqual(f.desk.snapshot().attachments[0].officeMetadata,[{gate:f.gate.id,account:f.account,office:f.office,
+        officeCode:'work',source:'office-channel',observedAt:99}]);
+
+    await f.discover();
+    const input={...officeInput,officeObservedAt:100,
+        consumers:[{consumer:f.consumer,name:'ChatGPT',observedAt:101},{consumer:uuid(),name:'Unknown',observedAt:102}]};
+    const result=await f.desk.updateRelationshipMetadata(input);
+    assert.deepEqual(result,{updatedConsumers:1,updatedOffice:true});
+    assert.equal(f.desk.listConsumerPolicies().length,1);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0],{
+        context:{deskId:f.identity.deskId,gate:f.gate.id,account:f.account,consumer:f.consumer,office:f.office,desk:'echo'},
+        deskLabel:'Echo',officeName:'work',consumerName:'ChatGPT',
+        officeMetadata:{gate:f.gate.id,account:f.account,office:f.office,officeCode:'work',source:'office-channel',observedAt:100},
+        consumerMetadata:{name:'ChatGPT',source:'office-channel',observedAt:101},
+        gateOAuthStatus:'unknown',policy:['call'],
+    });
+    assert.equal(persisted.consumers.length,1);
+
+    const restored=createDesk({wire:f.wire,identity:f.identity,adapters:f.adapters,state:persisted});
+    assert.deepEqual(restored.listConsumerPolicies(),f.desk.listConsumerPolicies());
+    restored.openCommunication(f.delivery);
+    await restored.updateRelationshipMetadata({...input,officeCode:undefined,officeObservedAt:undefined,consumers:[]});
+    assert.equal(restored.listConsumerPolicies()[0].consumerName,'ChatGPT','an absent observation preserves the saved name');
+    await restored.updateRelationshipMetadata({...input,officeCode:undefined,officeObservedAt:undefined,
+        consumers:[{consumer:f.consumer,name:null,observedAt:103}]});
+    assert.equal(restored.listConsumerPolicies()[0].consumerName,null,'an explicit null clears the name');
+    assert.deepEqual(restored.listConsumerPolicies()[0].policy,['call']);
+    assert.equal(restored.listConsumerPolicies().length,1,'metadata does not create Consumer relationships');
+
+    const stale={...f.delivery,communication:'replaced-channel'};
+    f.desk.openCommunication(stale);
+    await assert.rejects(f.desk.updateRelationshipMetadata({...input,delivery:f.delivery}),/Stale or unauthenticated/);
+});
+
 test('concurrent first requests initialize one Policy without resetting it', async () => {
     const f = await fixture();
     const [first, second] = await Promise.all([f.discover(), f.invoke()]);

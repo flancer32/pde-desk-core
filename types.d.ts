@@ -11,7 +11,11 @@ export type GateTrustOptions = {origin?:string; expectedAttachment?:{office:stri
     expectedGateState?:{gates:unknown[];gateHistory:unknown[];gateOrigins:unknown[]}; confirmed?:boolean; validateCurrent?:()=>boolean};
 /** Local enrollment is not evidence that Gate OAuth is active. */
 export type PolicyContext = {deskId:string; gate:string; account:string; office:string; desk:string; consumer:string};
-export type ConsumerPolicy = {context:PolicyContext; officeLabel:string; enrollmentStatus:'enrolled';
+export type DisplayMetadata = {source:'office-channel';observedAt:number};
+export type OfficeMetadata = DisplayMetadata & {gate:string;account:string;office:string;officeCode:string};
+export type ConsumerMetadata = DisplayMetadata & {name:string|null};
+export type ConsumerPolicy = {context:PolicyContext; deskLabel:string; officeName?:string; consumerName?:string|null;
+    officeMetadata?:OfficeMetadata; consumerMetadata?:ConsumerMetadata; enrollmentStatus:'enrolled';
     gateOAuthStatus:'unknown'; policy:string[]};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
@@ -25,6 +29,9 @@ export interface DeskService {
     listConsumerPolicies():ConsumerPolicy[];
     /** Save only if the selected enrollment still has the expected effective Policy. */
     updateConsumerPolicy(context:PolicyContext,expected:string[],codes:string[]):Promise<void>;
+    /** Retain descriptive Office/Consumer observations for existing relationships on the current authenticated channel. */
+    updateRelationshipMetadata(input:{delivery:Delivery;gate:string;account:string;office:string;desk:string;deskId:string;
+        officeCode?:string;officeObservedAt?:number;consumers?:{consumer:string;name:string|null;observedAt:number}[]}):Promise<{updatedConsumers:number;updatedOffice:boolean}>;
     removeConsumer(context:PolicyContext):Promise<any>; openCommunication(delivery:Delivery):void;
     activateCommunication(delivery:Delivery,options:{expectedRelationshipRevision:number;validateCurrent?:()=>boolean;publish:()=>any}):Promise<any>;
     closeCommunication(delivery:{office:string;communication:string}):void;
