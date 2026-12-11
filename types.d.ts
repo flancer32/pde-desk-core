@@ -28,7 +28,7 @@ export interface DeskService {
     /** Detached local enrollments; does not establish Gate OAuth activity or confer authority. */
     listConsumerPolicies():ConsumerPolicy[];
     /** Save only if the selected enrollment still has the expected effective Policy. */
-    updateConsumerPolicy(context:PolicyContext,expected:string[],codes:string[]):Promise<void>;
+    updateConsumerPolicy(context:PolicyContext,expected:string[],codes:string[],expectedRelationshipRevision?:number):Promise<void>;
     /** Retain descriptive Office/Consumer observations for existing relationships on the current authenticated channel. */
     updateRelationshipMetadata(input:{delivery:Delivery;gate:string;account:string;office:string;desk:string;deskId:string;
         officeCode?:string;officeObservedAt?:number;consumers?:{consumer:string;name:string|null;observedAt:number}[]}):Promise<{updatedConsumers:number;updatedOffice:boolean}>;

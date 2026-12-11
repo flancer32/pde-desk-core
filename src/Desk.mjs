@@ -519,15 +519,20 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 attachment.defaultExposition = policy;
             });
         },
-        /** @param {Pde_Desk_Core_PolicyContext} context @param {Pde_Desk_Core_Codes} expected @param {Pde_Desk_Core_Codes} value */
-        async updateConsumerPolicy(context, expected, value) {
+        /** @param {Pde_Desk_Core_PolicyContext} context @param {Pde_Desk_Core_Codes} expected @param {Pde_Desk_Core_Codes} value
+         * @param {number} [expectedRelationshipRevision]
+         */
+        async updateConsumerPolicy(context, expected, value, expectedRelationshipRevision) {
             const target = {...context};
             const previous = codes(expected);
             const policy = codes(value);
+            if(expectedRelationshipRevision!==undefined&&(!Number.isSafeInteger(expectedRelationshipRevision)||expectedRelationshipRevision<0))
+                throw Error('Invalid Consumer attachment revision');
             return commit(next => {
                     const consumer = next.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(target));
+                    const attachment=next.attachments.find((/** @type {any} */ a)=>a.office===target.office&&a.desk===target.desk);
                     if (target.deskId !== identity.deskId || !consumer || consumer.removed || consumer.desk !== target.desk ||
-                        !next.attachments.some((/** @type {any} */ a) => a.office === target.office && a.desk === target.desk) ||
+                        !attachment||expectedRelationshipRevision!==undefined&&attachment.relationshipRevision!==expectedRelationshipRevision||
                         !next.gates.some((/** @type {any} */ gate) => gate.gate === target.gate))
                         throw Error('Unknown or inactive Consumer');
                     if (consumer.policy.length !== previous.length || consumer.policy.some((/** @type {string} */ code, /** @type {number} */ i) => code !== previous[i]))

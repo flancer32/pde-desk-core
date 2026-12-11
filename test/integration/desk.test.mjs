@@ -68,6 +68,18 @@ test('first Discovery initializes Default Exposition and repeated Discovery pres
     assert.equal(f.executions,0);
 });
 
+test('reviewed Consumer Policy rejects a changed attachment relationship revision',async()=>{
+    const f=await fixture();await f.discover();
+    const policy=f.desk.listConsumerPolicies()[0],revision=f.desk.snapshot().attachments[0].relationshipRevision,
+        officeIdentity=await f.wire.createIdentity();
+    await f.desk.replaceAttachment({office:f.office,desk:'echo',label:'Echo',origin:'https://office.example',
+        officePublicJwk:officeIdentity.publicJwk,expectedRelationshipRevision:revision,confirmed:true});
+    await assert.rejects(f.desk.updateConsumerPolicy(policy.context,['call'],[],revision),/Unknown or inactive Consumer/);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call'],'stale reviewed edits leave the replacement Policy unchanged');
+    await f.desk.updateConsumerPolicy(policy.context,['call'],[]);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,[],'legacy owner callers without a reviewed revision keep their existing Policy CAS');
+});
+
 test('first Invocation initializes Default Exposition before applying its Policy', async () => {
     const f = await fixture();
     assert.equal((await f.invoke()).message.body.outcome,'success');
