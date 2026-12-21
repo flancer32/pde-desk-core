@@ -3,6 +3,8 @@
  * @description Portable Desk attachment, trust, Consumer Policy and execution decisions. */
 /** @param {string} value @returns {boolean} */
 const route = value => typeof value === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(value);
+/** @param {any} value @returns {boolean} */
+const operationCode = value => typeof value === 'string' && value.length > 0 && value.isWellFormed();
 /** @param {string} value @returns {boolean} */
 const identifier = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
 /** @param {string} value @returns {boolean} */
@@ -33,7 +35,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         throw Error('Invalid Desk capabilities');
     const operations = new Map();
     for (const adapter of adapters) for (const operation of adapter.operations) {
-        if (!route(operation.code) || operations.has(operation.code) || typeof operation.execute !== 'function' ||
+        if (!operationCode(operation.code) || operations.has(operation.code) || typeof operation.execute !== 'function' ||
             operation.definition?.format !== 'urn:pde:definition:json-schema:1' ||
             typeof operation.definition.document?.description !== 'string' ||
             !operation.definition.document?.inputSchema || typeof operation.definition.document.inputSchema !== 'object')

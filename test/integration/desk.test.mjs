@@ -86,6 +86,20 @@ test('first Invocation initializes Default Exposition before applying its Policy
     assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
     assert.equal(f.executions,1);
 });
+test('Desk Policy and dispatch retain exact long dotted Operation identifiers',async()=>{
+    const code='svc.GetUser.'+'x'.repeat(1100), wire=createWire({crypto:globalThis.crypto}), identity={...await wire.createIdentity(),deskId:uuid()};
+    let dispatched='';
+    const desk=createDesk({wire,identity,adapters:[{operations:[{code,definition:{format:'urn:pde:definition:json-schema:1',document:{description:'Get user',inputSchema:{type:'object'}}},execute(){dispatched=code;return {outcome:'execution-success',data:{},evidence:{origin:'desk',effects:'none',reason:'ok'}};}}]}],defaultExposition:[code]});
+    const office=uuid(),gate=await wire.createIdentity(),consumer=uuid(),context={gate:gate.id,account:uuid(),consumer,office,desk:'echo'},delivery={office,desk:'echo',communication:'channel'};
+    await desk.attach({office,desk:'echo',label:'Echo'}); await desk.trustGate(gate.publicJwk); desk.openCommunication(delivery);
+    const discovery=wire.message('discovery.request',context,{deskId:identity.deskId});
+    const response=await desk.receive(await wire.sign(discovery,gate),delivery);
+    assert.deepEqual((await wire.verify(response,identity.publicJwk)).body.operations.map((/** @type {{code:string}} */ item)=>item.code),[code]);
+    const invocation=wire.message('invocation.request',context,{deskId:identity.deskId,invocation:'call',operation:code,arguments:{}});
+    const result=await desk.receive(await wire.sign(invocation,gate),delivery);
+    assert.equal((await wire.verify(result,identity.publicJwk)).body.outcome,'success');
+    assert.equal(dispatched,code);
+});
 
 test('authenticated Office metadata updates only known relationships and survives Core restoration',async()=>{
     let persisted=/** @type {any} */ (null);

@@ -12,3 +12,7 @@ test('Desk rejects a private JWK in the public identity capability',()=>{
     assert.throws(()=>createDesk({identity:{id:'gate-id',deskId,privateKey:/** @type {any} */ ({}),
         publicJwk:{kty:'OKP',crv:'Ed25519',x:'public',d:'private'}},adapters:[]}),/Invalid Desk capabilities/);
 });
+test('Desk rejects ill-formed UTF-16 Operation codes',()=>{
+    assert.throws(()=>createDesk({identity:{id:'gate-id',deskId,privateKey:/** @type {any} */ ({}),publicJwk:{kty:'OKP',crv:'Ed25519',x:'public'}},
+        adapters:[{operations:[{code:'svc.\ud800',definition:{format:'urn:pde:definition:json-schema:1',document:{description:'Tool',inputSchema:{type:'object'}}},execute(){return {outcome:'execution-success',data:{},evidence:{origin:'desk',effects:'none',reason:'ok'}};}}]}]}),/Invalid Resource Operation/);
+});
