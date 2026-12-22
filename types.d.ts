@@ -19,6 +19,7 @@ export type ConsumerPolicy = {context:PolicyContext; deskLabel:string; officeNam
     gateOAuthStatus:'unknown'; policy:string[]};
 export interface DeskService {
     readonly deskId:string; readonly publicJwk:JsonWebKey; snapshot():any;
+    replaceAdapters(adapters:readonly ResourceAdapter[]):void;
     attach(input:{office:string;desk:string;label:string;officePublicJwk?:JsonWebKey;expectedAttachmentRevision?:number;validateCurrent?:()=>boolean;defaultExposition?:string[]}):Promise<number>;
     replaceAttachment(input:{office:string;desk:string;label:string;origin:string;officePublicJwk:JsonWebKey;expectedRelationshipRevision:number;confirmed?:boolean;validateCurrent?:()=>boolean}):Promise<number>;
     /** Bind an authenticated Office key to a legacy relationship that has no saved key; never replaces a pin. */

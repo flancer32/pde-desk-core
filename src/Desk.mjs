@@ -33,8 +33,10 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
         identity.publicJwk.d !== undefined || !wire || dispatchOperation !== undefined && typeof dispatchOperation !== 'function')
         throw Error('Invalid Desk capabilities');
+    /** @param {Pde_Desk_Core_Adapters} value @returns {any} */
+    const buildOperations = value => {
     const operations = new Map();
-    for (const adapter of adapters) for (const operation of adapter.operations) {
+    for (const adapter of value) for (const operation of adapter.operations) {
         if (!operationCode(operation.code) || operations.has(operation.code) || typeof operation.execute !== 'function' ||
             operation.definition?.format !== 'urn:pde:definition:json-schema:1' ||
             typeof operation.definition.document?.description !== 'string' ||
@@ -42,10 +44,13 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             throw Error('Invalid Resource Operation');
         operations.set(operation.code, {...operation, definition: detach(operation.definition)});
     }
+    return operations;
+    };
+    let operations = buildOperations(adapters);
     /** @param {Pde_Desk_Core_Codes} value @returns {Pde_Desk_Core_Codes} */
     const codes = value => {
-        if (!Array.isArray(value) || value.length > operations.size || new Set(value).size !== value.length ||
-            value.some(code => !operations.has(code))) throw Error('Invalid local Policy');
+        if (!Array.isArray(value) || new Set(value).size !== value.length ||
+            value.some(code => !operationCode(code))) throw Error('Invalid local Policy');
         return [...value].sort();
     };
     let current = state === null ? {version:5,deskId:identity.deskId,historyMode:historyMode??'complete',attachmentHistory:[],gateHistory:[],
@@ -147,6 +152,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
         consumer.policy = codes(consumer.policy);
     }
     const initial = codes(defaultExposition);
+    if (initial.some(code => !operations.has(code))) throw Error('Invalid local Policy');
     const log=logger?.forSource('Pde_Desk_Core_Desk')??Object.freeze({debug(){},info(){},warn(){},error(){}});
     /** @param {string} level @param {string} message @param {Record<string, any>} data */
     const diagnostic = (level,message,data) => {try {log[level](message,data);} catch {}};
@@ -223,7 +229,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             const ok = active && !!consumer && !consumer.removed;
             diagnostic('debug','Discovery completed',{stage:'discovery.admission',diagnosticId,office:c.office,desk:c.desk,outcome:ok?'accepted':'refused'});
             return response(request, 'discovery.result', {deskId: identity.deskId, ok,
-                operations: ok ? consumer.policy.map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
+                operations: ok ? consumer.policy.filter((/** @type {string} */ code) => operations.has(code)).map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
                 ...ok ? {} : {reason: 'Consumer is not authorized'}});
         }
         if (request.type !== 'invocation.request') throw Error('Unsupported Desk request');
@@ -286,6 +292,8 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     };
     return Object.freeze({
         deskId: identity.deskId, publicJwk: identity.publicJwk,
+        /** @param {Pde_Desk_Core_Adapters} value */
+        replaceAdapters(value) {operations = buildOperations(value);},
         snapshot() {return detach(current);},
         listConsumerPolicies() {
             return current.consumers.filter((/** @type {any} */ consumer) => !consumer.removed).map((/** @type {any} */ consumer) => {
@@ -310,6 +318,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             if (officePublicJwk !== undefined && (officePublicJwk?.kty !== 'OKP' || officePublicJwk?.crv !== 'Ed25519' ||
                 typeof officePublicJwk.x !== 'string' || officePublicJwk.d !== undefined)) throw Error('Invalid Office attachment key');
             const policy = codes(exposition);
+            if (policy.some(code => !operations.has(code))) throw Error('Invalid local Policy');
             const officeFingerprint = officePublicJwk ? await wire.thumbprint(officePublicJwk) : undefined;
             return commit(next => {
                 if(validateCurrent&&validateCurrent()!==true)throw Error('Desk attachment attempt is no longer current');
@@ -516,6 +525,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 if (!attachment) throw Error('Unknown attachment');
                 if(attachment.relationshipRevision!==guard.expectedRelationshipRevision)throw Error('Office attachment changed');
                 const current=codes(attachment.defaultExposition);
+                if (policy.some(code => !operations.has(code) && !current.includes(code))) throw Error('Invalid local Policy');
                 if(current.length!==expected.length||current.some((/** @type {string} */ code,/** @type {number} */ index)=>code!==expected[index]))
                     throw Error('Default Exposition changed');
                 attachment.defaultExposition = policy;
@@ -539,6 +549,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                         throw Error('Unknown or inactive Consumer');
                     if (consumer.policy.length !== previous.length || consumer.policy.some((/** @type {string} */ code, /** @type {number} */ i) => code !== previous[i]))
                         throw Error('Consumer Policy changed');
+                    if (policy.some(code => !operations.has(code) && !consumer.policy.includes(code))) throw Error('Invalid local Policy');
                     consumer.policy = policy;
                 });
         },

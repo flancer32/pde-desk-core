@@ -68,6 +68,22 @@ test('first Discovery initializes Default Exposition and repeated Discovery pres
     assert.equal(f.executions,0);
 });
 
+test('catalogue replacement preserves policy and refuses unavailable operations', async () => {
+    const f = await fixture();
+    await f.discover();
+    f.desk.replaceAdapters([]);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
+    assert.deepEqual(f.desk.snapshot().attachments[0].defaultExposition,['call']);
+    assert.deepEqual((await f.discover()).message.body.operations,[]);
+    assert.equal((await f.invoke()).message.body.outcome,'not_executed');
+    assert.equal(f.executions,0);
+    const restored=createDesk({wire:f.wire,identity:f.identity,adapters:[],state:f.desk.snapshot()});
+    assert.deepEqual(restored.listConsumerPolicies()[0].policy,['call']);
+    assert.deepEqual(restored.snapshot().attachments[0].defaultExposition,['call']);
+    f.desk.replaceAdapters(f.adapters);
+    assert.equal((await f.invoke()).message.body.outcome,'success');
+});
+
 test('reviewed Consumer Policy rejects a changed attachment relationship revision',async()=>{
     const f=await fixture();await f.discover();
     const policy=f.desk.listConsumerPolicies()[0],revision=f.desk.snapshot().attachments[0].relationshipRevision,
