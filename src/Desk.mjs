@@ -39,8 +39,7 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
     for (const adapter of value) for (const operation of adapter.operations) {
         if (!operationCode(operation.code) || operations.has(operation.code) || typeof operation.execute !== 'function' ||
             operation.definition?.format !== 'urn:pde:definition:json-schema:1' ||
-            typeof operation.definition.document?.description !== 'string' ||
-            !operation.definition.document?.inputSchema || typeof operation.definition.document.inputSchema !== 'object')
+            typeof operation.definition.document?.description !== 'string')
             throw Error('Invalid Resource Operation');
         operations.set(operation.code, {...operation, definition: detach(operation.definition)});
     }
