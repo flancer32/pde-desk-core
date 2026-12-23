@@ -223,13 +223,44 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             return initialized;
         };
         if (request.type === 'discovery.request') {
+            const started = Date.now();
             const active = await initialize();
             const consumer = current.consumers.find((/** @type {any} */ a) => keyOf(a) === keyOf(c));
             const ok = active && !!consumer && !consumer.removed;
-            diagnostic('debug','Discovery completed',{stage:'discovery.admission',diagnosticId,office:c.office,desk:c.desk,outcome:ok?'accepted':'refused'});
-            return response(request, 'discovery.result', {deskId: identity.deskId, ok,
-                operations: ok ? consumer.policy.filter((/** @type {string} */ code) => operations.has(code)).map((/** @type {string} */ code) => ({code, definition: detach(operations.get(code).definition)})) : [],
-                ...ok ? {} : {reason: 'Consumer is not authorized'}});
+            diagnostic('debug','Discovery admission completed',{stage:'discovery.admission',diagnosticId,office:c.office,desk:c.desk,
+                ...(uuid(request.id)?{messageId:request.id}:{}),outcome:ok?'accepted':'refused'});
+            const permitted=ok?consumer.policy.filter((/** @type {string} */ code) => operations.has(code)):[];
+            const wireCodes = ['WIRE_INVALID_CONTENT','WIRE_JSON_TOO_LARGE','WIRE_COMPACT_TOO_LARGE',
+                'WIRE_OPERATION_COUNT_LIMIT','WIRE_TOKEN_LIMIT','WIRE_DEPTH_LIMIT'];
+            /** @param {unknown} error @param {string} stage @returns {never} */
+            const failDiscovery = (error,stage) => {
+                const code = error instanceof Error && 'code' in error && typeof error.code === 'string' && wireCodes.includes(error.code)
+                    ? error.code : 'DISCOVERY_RESPONSE_FAILED';
+                const source=/** @type {any} */ (error);
+                const measurements=Object.fromEntries(['actualBytes','limitBytes','jsonBytes','actualCount','limitCount','actualDepth','limitDepth']
+                    .filter(key=>Number.isSafeInteger(source?.[key])&&source[key]>=0&&source[key]<=1000000000).map(key=>[key,source[key]]));
+                const details = {stage,causeCode:code,operationCount:permitted.length,durationMs:Date.now()-started,...measurements};
+                diagnostic('error','Discovery response failed',{...details,diagnosticId,
+                    ...(uuid(request.id)?{messageId:request.id}:{}),outcome:'failed'});
+                throw Object.assign(Error('Discovery response failed'),details);
+            };
+            let message;
+            try {
+                const body={deskId: identity.deskId, ok,
+                    operations:permitted.map((/** @type {string} */ code)=>({code,definition:detach(operations.get(code).definition)})),
+                    ...ok ? {} : {reason: 'Consumer is not authorized'}};
+                message=wire.message('discovery.result', request.context, body, request.id);
+            }
+            catch (error) {return failDiscovery(error,'discovery.response.validation');}
+            try {
+                const compact=await wire.sign(message,identity);
+                const first=compact.indexOf('.'),second=compact.indexOf('.',first+1);
+                diagnostic('info','Discovery response signed',{stage:'discovery.response',diagnosticId,
+                    ...(uuid(request.id)?{messageId:request.id}:{}),outcome:'succeeded',
+                    operationCount:permitted.length,durationMs:Date.now()-started,compactBytes:compact.length,
+                    ...(first>=0&&second>first?{jsonBytes:Math.floor((second-first-1)*3/4)}:{})});
+                return compact;
+            } catch (error) {return failDiscovery(error,'discovery.response.signing');}
         }
         if (request.type !== 'invocation.request') throw Error('Unsupported Desk request');
         const invocationId=request.body.invocation;

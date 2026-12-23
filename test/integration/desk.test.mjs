@@ -84,6 +84,23 @@ test('catalogue replacement preserves policy and refuses unavailable operations'
     assert.equal((await f.invoke()).message.body.outcome,'success');
 });
 
+test('large multi-resource Discovery preserves Policy when a resource becomes unavailable',async()=>{
+    const groups=[['porkbun',165],['lounge',70],['linear',147]];
+    const adapters=groups.map(([name,count])=>({operations:Array.from({length:/** @type {number} */ (count)},(_,index)=>({
+        code:`${name}.Tool.${index}`,definition:{format:'urn:pde:definition:json-schema:1',document:{description:'Read',inputSchema:{type:'object'}}},
+        execute(){return {outcome:'execution-success',data:{},evidence:{origin:'desk',effects:'none',reason:'ok'}};},
+    }))}));
+    const policy=adapters.flatMap(adapter=>adapter.operations.map(operation=>operation.code)).sort();
+    const f=await fixture({adapters,defaultExposition:policy});
+    const first=await f.discover();assert.equal(first.message.body.operations.length,382);
+    f.desk.replaceAdapters(adapters.slice(0,2));
+    assert.equal((await f.discover()).message.body.operations.length,235);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,policy);
+    f.desk.replaceAdapters(adapters);
+    assert.equal((await f.discover()).message.body.operations.length,382);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,policy);
+});
+
 test('reviewed Consumer Policy rejects a changed attachment relationship revision',async()=>{
     const f=await fixture();await f.discover();
     const policy=f.desk.listConsumerPolicies()[0],revision=f.desk.snapshot().attachments[0].relationshipRevision,
@@ -268,6 +285,40 @@ test('failed Invocation response signing is diagnosed without exposing signer er
     const failure=records.find(({data})=>data.stage==='invocation.response');
     assert.ok(failure);assert.equal(failure.data.causeCode,'RESPONSE_SIGNING_FAILED');assert.equal(failure.data.outcome,'unknown');
     assert.doesNotMatch(JSON.stringify(records),/private signer error/);
+});
+
+test('Discovery signing failure carries safe correlated diagnostics and leaves Policy intact',async()=>{
+    /** @type {any[]} */ const records=[];
+    const logger={forSource(){return {debug(){},info(){},warn(){},error(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});}};}};
+    const f=await fixture({logger,sign(/** @type {Pde_Wire_Message} */ message,/** @type {Pde_Wire_Identity} */ identity,/** @type {()=>Promise<string>} */ signOriginal){
+        if(message.type==='discovery.result')throw Object.assign(Error('private provider schema'),{code:'WIRE_COMPACT_TOO_LARGE',actualBytes:110,limitBytes:100});
+        return signOriginal();
+    }});
+    let caught;
+    try {await f.discover();} catch (error) {caught=/** @type {any} */ (error);}
+    assert.equal(caught?.stage,'discovery.response.signing');assert.equal(caught?.causeCode,'WIRE_COMPACT_TOO_LARGE');
+    assert.equal(caught?.operationCount,1);assert.equal(caught?.actualBytes,110);assert.equal(caught?.limitBytes,100);
+    const failure=records.find(item=>item.message==='Discovery response failed');
+    assert.equal(failure.data.causeCode,'WIRE_COMPACT_TOO_LARGE');assert.match(failure.data.messageId,/^[0-9a-f-]{36}$/i);
+    assert.equal(failure.data.outcome,'failed');assert.equal(failure.data.operationCount,1);
+    assert.deepEqual(f.desk.listConsumerPolicies()[0].policy,['call']);
+    assert.doesNotMatch(JSON.stringify(records),/private provider schema/);
+});
+
+test('Discovery validation failures identify their boundary without exposing content',async()=>{
+    const baseWire=createWire({crypto:globalThis.crypto});
+    const wire={...baseWire,message(/** @type {string} */ type,/** @type {any} */ context,/** @type {any} */ body,/** @type {string} */ replyTo){
+        if(type==='discovery.result')throw Object.assign(Error('private schema'),{code:'WIRE_DEPTH_LIMIT',actualDepth:65,limitDepth:64});
+        return baseWire.message(type,context,body,replyTo);
+    }};
+    /** @type {any[]} */ const records=[];
+    const logger={forSource(){return {debug(){},info(){},warn(){},error(/** @type {string} */ message,/** @type {any} */ data){records.push({message,data});}};}};
+    const f=await fixture({wire,logger});
+    let caught;
+    try {await f.discover();}catch(error){caught=/** @type {any} */ (error);}
+    assert.equal(caught?.stage,'discovery.response.validation');assert.equal(caught?.causeCode,'WIRE_DEPTH_LIMIT');
+    assert.equal(caught?.actualDepth,65);assert.equal(caught?.limitDepth,64);
+    assert.doesNotMatch(JSON.stringify(records),/private schema/);
 });
 
 test('diagnostic writer failures do not change the signed Echo result',async()=>{

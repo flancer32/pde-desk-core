@@ -2,7 +2,7 @@
 
 - Path: `ctx/docs/architecture/overview.md`
 - Template Version: `20260702`
-- Changed: `20261125`
+- Changed: `20261223`
 
 Apply the canonical [owner-controlled threat governance](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/threat-governance.md).
 
@@ -11,6 +11,8 @@ Apply the canonical [owner-controlled threat governance](https://github.com/flan
 One Office attachment owns its route, label, optional pinned Office public key and Default Exposition independently of Gate connections. `attach` can record a key during Person-approved setup; `bindOfficeKey` can pin the first key for a legacy attachment, but rejects replacement. A current attachment without a key needs explicit host approval before a key is bound. The target transition preserves Desk state and records subsequent removals; the canonical Desk-store-only legacy exception applies when earlier removal history is irretrievable. The browser host must establish fresh mutual proof before opening the corresponding communication.
 
 The first valid signed Discovery or Invocation initializes a missing Gate/Account/Consumer/Office/Desk relationship and Policy from current Default Exposition. Repeated requests preserve existing Policy; removing or restoring Gate Permission does not reset it. Desk Policy edits independently govern Operations; Discovery obtains current exposure on demand without synchronization.
+
+Discovery diagnostics distinguish admission from response construction, Wire validation and signing. Correlate them to the request and report outcome, duration, available Operation counts and a bounded safe cause code at the failing boundary. Do not report admission as a delivered response. Do not log credentials, signed content, definitions, provider payloads or unredacted remote errors.
 
 Core preserves the complete Desk-owned Operation identifier, including dots, consistently in registration, Discovery, Policy and Invocation. Identity remains unique within the Desk. Core matches Policy by the exact identifier and never automatically copies Policy from old underscore codes to new identifiers. The Desk Resource mapping owns semantic continuity and must fail closed when semantics have changed or cannot be verified. Existing Policy remains bound to its original identifier and authority.
 
