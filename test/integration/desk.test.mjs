@@ -430,21 +430,6 @@ test('failed attachment replacement restores the prior channel and does not publ
     f.desk.closeCommunication(oldDelivery);
 });
 
-test('a legacy-unknown store activates only a pair explicitly re-enrolled with active history', async()=>{
-    const wire=createWire({crypto:globalThis.crypto}),identity={...await createWire({crypto:globalThis.crypto}).createIdentity(),deskId:uuid()},
-        office=uuid(),desk='echo',key=(await wire.createIdentity()).publicJwk;
-    const state={version:5,deskId:identity.deskId,historyMode:'legacy-unknown',attachmentRevision:0,
-        attachmentHistory:[],gateHistory:[],attachments:[],gates:[],gateOrigins:[],consumers:[]};
-    const runtime=createDesk({wire,identity,adapters:[],state});
-    await runtime.attach({office,desk,label:'Echo',origin:'https://office.example',officePublicJwk:key,confirmed:true});
-    const revision=runtime.snapshot().attachments[0].relationshipRevision;
-    assert.equal(runtime.snapshot().attachmentHistory[0].state,'active');
-    const active=await runtime.activateCommunication({office,desk,communication:uuid()},{expectedRelationshipRevision:revision,publish(){return 'ready';}});
-    assert.equal(active,'ready');
-    await assert.rejects(runtime.activateCommunication({office:uuid(),desk,communication:uuid()},{expectedRelationshipRevision:revision,publish(){return 'ready';}}),
-        /Saved Desk attachment changed/);
-});
-
 test('Office revoke is conditional on the relationship revision and cannot remove a replacement', async () => {
     const f = await fixture();
     const revision = f.desk.snapshot().attachments.find((/** @type {{office:string;relationshipRevision:number}} */ item)=>item.office===f.office).relationshipRevision;
@@ -469,31 +454,20 @@ test('detach persistence failure does not resurrect an explicitly closed channel
     await assert.rejects(f.discover(), /Stale or unauthenticated attachment channel/);
 });
 
-test('legacy v4 state without gateOrigins upgrades to a guard-safe v5 snapshot', async () => {
-    const wire=createWire({crypto:globalThis.crypto}),gate=await wire.createIdentity(),identity={...await wire.createIdentity(),deskId:uuid()};
-    const state={version:4,deskId:identity.deskId,attachments:[],gates:[],consumers:[]};
-    const desk=createDesk({wire,identity,adapters:[],state});
-    assert.equal(desk.snapshot().version,5);
-    assert.deepEqual(desk.snapshot().gateOrigins,[]);
-    await desk.trustGate(gate.publicJwk,{origin:'https://gate.example',expectedGateState:desk.snapshot()});
-    assert.equal(desk.snapshot().gateOrigins.length,1);
-});
-
-test('fresh F7 replacement completes a v4 residual attachment with a revision but no origin, key, or history',async()=>{
-    const wire=createWire({crypto:globalThis.crypto}),identity={...await wire.createIdentity(),deskId:uuid()},office=uuid(),
-        state={version:4,deskId:identity.deskId,attachmentRevision:7,
-            attachments:[{office,desk:'echo',label:'Echo',defaultExposition:[],relationshipRevision:7}],gates:[],consumers:[]},
-        desk=createDesk({wire,identity,adapters:[],state}),key=await wire.createIdentity(),legacy=desk.snapshot().attachments[0];
-    assert.equal(desk.snapshot().historyMode,'legacy-unknown');
-    assert.equal(legacy.relationshipRevision,7);
-    assert.equal(desk.snapshot().attachmentHistory.length,0);
-    const revision=await desk.replaceAttachment({office,desk:'echo',label:'Echo',origin:'https://office.example',
-        officePublicJwk:key.publicJwk,expectedRelationshipRevision:7,confirmed:true});
-    const snapshot=desk.snapshot();
-    assert.ok(revision>7);
-    assert.equal(snapshot.attachments[0].origin,'https://office.example');
-    assert.equal(snapshot.attachments[0].officePublicJwk.x,key.publicJwk.x);
-    assert.deepEqual(snapshot.attachmentHistory,[{office,desk:'echo',generation:1,state:'active'}]);
+test('unsupported v4 and legacy-unknown v5 states are rejected without saving or mutating input', async () => {
+    const wire=createWire({crypto:globalThis.crypto}),identity={...await createWire({crypto:globalThis.crypto}).createIdentity(),deskId:uuid()},
+        states=[
+            {version:4,deskId:identity.deskId,attachments:[],gates:[],consumers:[]},
+            {version:5,deskId:identity.deskId,historyMode:'legacy-unknown',attachmentHistory:[],gateHistory:[],
+                attachments:[],gates:[],gateOrigins:[],consumers:[]},
+        ];
+    for (const state of states) {
+        let saves=0;
+        const original=structuredClone(state);
+        assert.throws(()=>createDesk({wire,identity,adapters:[],state,save:async()=>{saves++;}}),/Invalid Desk state/);
+        assert.equal(saves,0);
+        assert.deepEqual(state,original);
+    }
 });
 
 test('manual cleanup removes a stale relationship and a new Consumer gets its own Policy', async () => {

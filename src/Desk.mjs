@@ -22,12 +22,11 @@ const detach = value => structuredClone(value);
  * @param {Pde_Desk_Core_Adapters} deps.adapters
  * @param {Pde_Desk_Core_Codes} [deps.defaultExposition]
  * @param {any} [deps.state]
- * @param {string} [deps.historyMode]
  * @param {Pde_Desk_Core_Save} [deps.save]
  * @param {any} [deps.logger]
  * @param {Pde_Desk_Core_DispatchOperation} [deps.dispatchOperation]
  * @returns {Pde_Desk_Core_Service} */
-function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null, historyMode,
+function createDeskRuntime({wire, identity, adapters, defaultExposition = [], state = null,
     save = async () => {}, dispatchOperation, logger}) {
     if (!uuid(identity?.deskId) || !identity.privateKey || identity.publicJwk?.kty !== 'OKP' ||
         identity.publicJwk?.crv !== 'Ed25519' || typeof identity.publicJwk.x !== 'string' ||
@@ -52,14 +51,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
             value.some(code => !operationCode(code))) throw Error('Invalid local Policy');
         return [...value].sort();
     };
-    let current = state === null ? {version:5,deskId:identity.deskId,historyMode:historyMode??'complete',attachmentHistory:[],gateHistory:[],
+    let current = state === null ? {version:5,deskId:identity.deskId,historyMode:'complete',attachmentHistory:[],gateHistory:[],
         attachments:[],gates:[],gateOrigins:[],consumers:[]} : detach(state);
-    if (current.version===4) current={...current,version:5,historyMode:'legacy-unknown',attachmentHistory:[],gateHistory:[],
-        // v4 did not require the optional origin index.  Materialize the
-        // empty index during the upgrade so snapshots can safely cross the
-        // serialized trust-commit guard.
-        gateOrigins:current.gateOrigins===undefined ? [] : current.gateOrigins};
-    if (current.version !== 5 || !['complete','legacy-unknown'].includes(current.historyMode) ||
+    if (current.version !== 5 || current.historyMode !== 'complete' ||
         !Array.isArray(current.attachmentHistory)||!Array.isArray(current.gateHistory)||current.deskId !== identity.deskId ||
         !['attachments', 'gates', 'consumers'].every(name => Array.isArray(current[name]))) throw Error('Invalid Desk state');
     /** @param {any} rows @param {any} match @returns {any} */
@@ -385,11 +379,9 @@ function createDeskRuntime({wire, identity, adapters, defaultExposition = [], st
                 const revision=await commit(next=>{
                     if(validateCurrent&&validateCurrent()!==true)throw Error('Desk attachment attempt is no longer current');
                     const attachment=next.attachments.find((/** @type {any} */ item)=>item.office===office),
-                        history=latestHistory(next.attachmentHistory,(/** @type {any} */ item)=>item.office===office),
-                        legacyUntracked=next.historyMode==='legacy-unknown'&&
-                            !next.attachmentHistory.some((/** @type {any} */ item)=>item.office===office);
+                        history=latestHistory(next.attachmentHistory,(/** @type {any} */ item)=>item.office===office);
                     if(!attachment||attachment.desk!==desk||attachment.relationshipRevision!==expectedRelationshipRevision||
-                        !legacyUntracked&&(history?.state!=='active'||history.desk!==desk)) throw Error('Office attachment relationship changed');
+                        history?.state!=='active'||history?.desk!==desk) throw Error('Office attachment relationship changed');
                     if(attachment.officePublicJwk&&(attachment.officePublicJwk.kty!=='OKP'||attachment.officePublicJwk.crv!=='Ed25519'||
                         attachment.officePublicJwk.x!==officePublicJwk.x)) throw Error('Office attachment key changed');
                     if(!attachment.officePublicJwk&&confirmed!==true)throw Error('Office attachment key requires explicit confirmation');
