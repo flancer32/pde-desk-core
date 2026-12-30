@@ -2,13 +2,13 @@
 
 - Path: `ctx/docs/architecture/overview.md`
 - Template Version: `20260702`
-- Changed: `20261223`
+- Changed: `20261230`
 
 Apply the canonical [owner-controlled threat governance](https://github.com/flancer32/pde-skill/blob/main/skills/pde-skill/references/threat-governance.md).
 
 `src/Desk.mjs` is the single authored behavior owner. `createDesk` accepts injected Wire, persistent identity, ResourceAdapters, initial Default Exposition and committed state/save capability. The default TeqFW factory selects the same behavior through the host's Options contract. No DOM, IndexedDB, Node transport, mobile lifecycle or clock implementation enters Core. Identity has independent `deskId` UUID and signing key identity.
 
-One Office attachment owns its route, label, optional pinned Office public key and Default Exposition independently of Gate connections. `attach` can record a key during Person-approved setup; `bindOfficeKey` can pin the first key for a legacy attachment, but rejects replacement. A current attachment without a key needs explicit host approval before a key is bound. The target transition preserves Desk state and records subsequent removals; the canonical Desk-store-only legacy exception applies when earlier removal history is irretrievable. The browser host must establish fresh mutual proof before opening the corresponding communication.
+One Office attachment owns its route, label, optional pinned Office public key and Default Exposition independently of Gate connections. `attach` can record a key during Person-approved setup; `bindOfficeKey` binds a first key only with explicit host approval and rejects replacement. Desk records subsequent removals under its own authority. The browser host must establish fresh mutual proof before opening the corresponding communication.
 
 The first valid signed Discovery or Invocation initializes a missing Gate/Account/Consumer/Office/Desk relationship and Policy from current Default Exposition. Repeated requests preserve existing Policy; removing or restoring Gate Permission does not reset it. Desk Policy edits independently govern Operations; Discovery obtains current exposure on demand without synchronization.
 
